@@ -173,3 +173,57 @@ test("catalogue retains only the failed backend, exposes retry state, and isolat
   assert.equal(state.threads.length, 2);
   delete globalThis.localStorage;
 });
+
+test("fork opens the created branch and retries only its title after a partial failure", async (t) => {
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  t.after(() => delete globalThis.localStorage);
+  let state = { current: codex, threads: [codex], pins: [], projects: [] };
+  const branch = { ...codex, id: "branch" };
+  const requests = [];
+  let failTitle = true;
+  const catalog = createThreadCatalog({
+    get: () => state,
+    set: (patch) => Object.assign(state, patch),
+    rpc: async (method, params) => {
+      requests.push([method, params]);
+      if (method === "thread/list") return { data: [codex] };
+      if (method === "thread/fork") return { thread: branch };
+      if (method === "thread/name/set" && failTitle)
+        throw new Error("写入受阻");
+      return { directories: {} };
+    },
+    records: {
+      threadOrdering: {
+        list: async () => [branch],
+        hydrate: async () => [branch],
+      },
+      deletedThreads: new Set(),
+      preserveThreadName: (thread) => thread,
+      updateThreadName() {},
+    },
+    navigation: {
+      async openThread(id, { forkResult }) {
+        assert.equal(id, branch.id);
+        state.current = forkResult.thread;
+      },
+    },
+    report() {},
+    notice() {},
+  });
+  const result = await catalog.fork();
+  assert.match(result.titleError, /分支已创建，标题同步失败/);
+  assert.equal(state.current.id, branch.id);
+  assert.equal(state.modal.thread.id, branch.id);
+  failTitle = false;
+  await catalog.rename(state.modal.thread, state.modal.name);
+  assert.equal(
+    requests.filter(([method]) => method === "thread/fork").length,
+    1,
+  );
+  assert.deepEqual(
+    requests
+      .filter(([method]) => method === "thread/name/set")
+      .map(([, p]) => p.threadId),
+    [branch.id, branch.id],
+  );
+});

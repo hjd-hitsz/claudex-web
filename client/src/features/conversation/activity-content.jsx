@@ -148,7 +148,7 @@ export function ActivityContent({ item, cwd }) {
           <p>
             {["inProgress", "running"].includes(item.status)
               ? "正在执行…"
-              : "暂无返回内容"}
+              : item.resultStatus?.error || "暂无返回内容"}
           </p>
         )}
       </>

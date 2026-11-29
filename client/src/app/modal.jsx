@@ -77,7 +77,11 @@ export function Modal() {
       ) : type === "search" ? (
         <SearchDialog />
       ) : type === "rename" ? (
-        <RenameDialog thread={s.modal.thread} />
+        <RenameDialog
+          thread={s.modal.thread}
+          suggestedName={s.modal.name}
+          initialError={s.modal.error}
+        />
       ) : type === "skills" ? (
         <SkillsDialog />
       ) : type === "plugins" ? (

@@ -51,7 +51,6 @@ async function fixture(t) {
     emit: ({ method, params }) => notify(method, params),
     readRole: () => "",
     prepareSession: () => ({ entry }),
-    agentInfo: () => ({}),
     idle: () => {},
   });
   const current = () => active.get(session.id);
@@ -128,6 +127,55 @@ test("agy 补充说明复用原生会话与网页轮次，旧请求回执后继�
       1,
     );
   assert.equal(f.current(), undefined);
+});
+
+test("推理档位校验失败时拒绝提交且保留原生映射与已保存历史", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "agy-effort-preflight-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createAgyStore(directory);
+  const session = { id: "web", nativeId: "original", turns: [] };
+  await store.change((data) => (data.sessions.web = session));
+  const accepted = Promise.withResolvers();
+  const active = new Map();
+  const calls = [];
+  const entry = {
+    nativeId: "original",
+    config: { effort: "low", effortOptionId: "effort" },
+    client: {
+      call(method, { value }) {
+        calls.push([method, value]);
+        return {
+          configOptions: [
+            { id: "effort", category: "thought_level", currentValue: "low" },
+          ],
+        };
+      },
+    },
+  };
+  const { prompt } = createAgyTurns({
+    active,
+    entries: new Map(),
+    compactions: createAgyCompactions(() => null),
+    store,
+    emit: () => assert.fail("提交前拒绝应通过请求返回"),
+    readRole: () => "",
+    prepareSession: () => ({ entry }),
+  });
+  const attempt = prompt(
+    session,
+    { id: "turn", items: [user("草稿")] },
+    { effort: "high" },
+    blocks("草稿"),
+    accepted,
+  );
+  await assert.rejects(accepted.promise, /未应用推理档位「high」/);
+  await attempt;
+  assert.deepEqual(calls, [
+    ["session/set_config_option", "high"],
+    ["session/set_config_option", "low"],
+  ]);
+  assert.deepEqual((await store.read()).sessions.web, session);
+  assert.equal(active.size, 0);
 });
 
 test("agy 拒绝过期轮次及整理期间的补充，并允许取消仍在执行的原生请求", async (t) => {

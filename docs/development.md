@@ -71,6 +71,8 @@ CLI 安装回归使用 `server/tests/cli-package.test.mjs` 验证原生平台包
 
 双后端统一范围、真实协议及工作区路由见[产品契约](architecture/backends.md)，首次请求、流式展示、轮次完成、刷新恢复和错误重试均纳入验收。
 
+Antigravity 能力与存储格式回归使用隔离 SQLite 和 ACP 夹具。生产构建后，设置 `AGY_CAPABILITY_BROWSER_ONLY=1`、`PLAYWRIGHT_MODULE`、`CHROME_PATH` 运行 `node tests/browser/agy.mjs`，核对工具结果读取、整理、后台终端、档位提交反馈和分支改名。截图保存在 `AGY_BROWSER_OUTPUT_DIR`，默认目录为 `.cache/agy-browser`，并记录桌面、窄屏、深浅主题及五档实际页面缩放。
+
 公共网页操作在 `server/src/bridge` 维护，原生适配分别位于 `server/src/backends/codex` 和 `server/src/backends/claude`。调整适配器接口时执行 `node --import ./tests/helpers/test-console.mjs --test server/tests/backend-product-contract.test.mjs server/tests/backend-routing.test.mjs`，核对两端的离线偏好、保存通知、失败重试、目录创建、整理写入限制、工作区所有者声明和浏览器代理释放。产品契约夹具使用真实适配器与模拟 app-server，Claude 只执行进程版本检查；真实 CLI/SDK 的执行与恢复由下述验收覆盖。架构检查同时禁止公共桥接依赖具体后端和原生适配器之间的交叉依赖。
 
 真实 Claude Code 回归使用临时配置、原生会话和隔离 Messages 服务。验证 systemd 托管及 cgroup 时需连接用户管理器。运行时可指定本机已安装的可执行文件：
@@ -391,7 +393,7 @@ npm run service:status
 npm run service:restart-when-idle
 ```
 
-该命令向 systemd 提交独立的 `claudex-web-restart-when-idle.service` 后立即返回。空闲检查由该单元执行，进度通过用户单元日志查看。开发对话结束后由单元触发重启，再核验生效。确认任务与终端均已结束时，也可使用 `npm run service:restart`。终端状态和输出保存在桥接进程中，重启前应保护运行中的工作。
+该命令启动已安装的持久用户单元 `claudex-web-restart-when-idle.service` 后立即返回。系统尚无持久单元时，命令提交同名临时单元。持久单元以源码目录作为工作目录，执行 `node --env-file-if-exists=.env scripts/restart-when-idle.mjs --watch`。进度通过 `journalctl --user -u claudex-web-restart-when-idle.service` 查看。确认任务与终端均已结束时，也可使用 `npm run service:restart`。终端状态和输出保存在桥接进程中，重启前应保护运行中的工作。
 
 空闲判断使用连接就绪状态、对话轮次与上下文整理占用。打开的网页终端与任务分别处理，监视单元只执行网页服务重启。日志在等待数量改变时更新，重启后检查 `/healthz` 并报告实际运行版本。自动化交付还需核对 `lan/state` 的所需接口。`server/tests/restart-when-idle.test.mjs` 使用隔离的 systemd 命令与 HTTPS/WSS 服务，验证异步提交、单元归属、占用变化、健康检查和重启失败。
 

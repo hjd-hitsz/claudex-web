@@ -41,19 +41,19 @@ export function createBackends({
       cwd,
       providerId: "",
     })
-      .then(({ data }) => {
+      .then(({ data, catalogue }) => {
         if (
           !cache.data &&
           cache === agyCatalogue &&
           transport?.connection === connection
         )
-          updateAgyCatalogue({ models: data });
+          updateAgyCatalogue({ models: data, catalogue });
         return cache.data ?? data;
       })
       .finally(() => (cache.pending = undefined)));
   }
 
-  function updateAgyCatalogue({ models: data, model, effort }) {
+  function updateAgyCatalogue({ models: data, model, effort, catalogue }) {
     if (!backendEnabled(get().backends, "agy")) return;
     const connection = transport?.connection;
     if (!agyCatalogue || agyCatalogue.connection !== connection)
@@ -67,6 +67,7 @@ export function createBackends({
       providerName: "Antigravity",
     }));
     const patch = {
+      agyCatalogueStatus: catalogue,
       modelChoices: [
         ...(get().modelChoices || []).filter(
           (entry) => entry.backendId !== "agy",

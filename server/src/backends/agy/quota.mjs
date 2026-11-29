@@ -12,10 +12,17 @@ const quote = (path) => "'" + path.replaceAll("'", "'\"'\"'") + "'";
 const labels = { gemini: "Gemini", "3p": "第三方模型" };
 
 export function projectAgyQuota({ quota, plan }) {
+  if (!quota || typeof quota !== "object" || Array.isArray(quota))
+    throw new Error("Antigravity 状态栏缺少有效的额度对象");
   const windows = [];
   const amounts = [];
-  for (const [id, bucket] of Object.entries(quota || {})) {
-    if (!bucket || bucket.disabled) continue;
+  const invalid = [];
+  for (const [id, bucket] of Object.entries(quota)) {
+    if (bucket?.disabled) continue;
+    if (!bucket || typeof bucket !== "object") {
+      invalid.push(id);
+      continue;
+    }
     const period = /^(.*)-(5h|weekly)$/.exec(id);
     const name = labels[period?.[1]] || period?.[1];
     const label = period
@@ -47,6 +54,7 @@ export function projectAgyQuota({ quota, plan }) {
       bucket.remaining_amount >= 0
     )
       amounts.push({ id, label, remaining: bucket.remaining_amount, resetsAt });
+    else invalid.push(id);
   }
   windows.sort(
     (a, b) =>
@@ -54,6 +62,16 @@ export function projectAgyQuota({ quota, plan }) {
       a.id.localeCompare(b.id),
   );
   return {
+    status: invalid.length
+      ? windows.length || amounts.length
+        ? "partial"
+        : "failed"
+      : windows.length || amounts.length
+        ? "ready"
+        : "empty",
+    ...(invalid.length && {
+      error: "部分 Antigravity 额度字段无法读取：" + invalid.join("、"),
+    }),
     rateLimits: {
       limitId: "agy",
       ...(plan && { planType: plan }),
@@ -86,12 +104,11 @@ export function createAgyQuota(getBackend) {
         let finished = false;
         const watcher = watch(directory, (type, name) => {
           if (name !== "status.json" || finished) return;
-          readFile(output, "utf8").then(
-            (text) => finish(null, projectAgyQuota(JSON.parse(text))),
-            (error) => {
+          readFile(output, "utf8")
+            .then((text) => finish(null, projectAgyQuota(JSON.parse(text))))
+            .catch((error) => {
               if (error.code !== "ENOENT") finish(error);
-            },
-          );
+            });
         });
         const timer = setTimeout(
           () => finish(new Error("agy 状态栏暂未返回额度")),
@@ -145,10 +162,16 @@ export function createAgyQuota(getBackend) {
       if (snapshot && Date.now() < expires) return Promise.resolve(snapshot);
       request ||= read()
         .then((result) => {
+          if (result.status === "failed") throw new Error(result.error);
           snapshot = result;
           expires = Date.now() + 55000;
           return result;
         })
+        .catch((error) =>
+          snapshot
+            ? { ...snapshot, status: "stale", error: error.message }
+            : { status: "failed", error: error.message },
+        )
         .finally(() => {
           request = undefined;
         });

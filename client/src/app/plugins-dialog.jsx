@@ -33,7 +33,8 @@ export function PluginsDialog() {
           rpc("plugin/installed", params),
           (async () => {
             const data = [];
-            let unavailable = false;
+            let status;
+            let error;
             let cursor;
             do {
               const page = await rpc("mcpServerStatus/list", {
@@ -43,10 +44,12 @@ export function PluginsDialog() {
               });
               if (cancelled) return null;
               data.push(...page.data);
-              unavailable ||= page.unavailable === true;
+              status ||= page.status;
+              error ||=
+                page.error || (page.unavailable && "暂时无法读取 MCP 配置。");
               cursor = page.nextCursor;
             } while (cursor);
-            return { data, unavailable };
+            return { data, status, error };
           })(),
         ]);
         if (cancelled) return;
@@ -57,8 +60,12 @@ export function PluginsDialog() {
                 (marketplace) => marketplace.plugins || [],
               ) || [],
             mcp: mcp.data,
-            pluginsUnavailable: plugins.unavailable === true,
-            mcpUnavailable: mcp.unavailable,
+            pluginsError:
+              plugins.error ||
+              (plugins.unavailable && "暂时无法读取已安装插件。"),
+            pluginsStale: plugins.status === "stale",
+            mcpError: mcp.error,
+            mcpStale: mcp.status === "stale",
           },
           error: "",
           loading: false,
@@ -124,8 +131,11 @@ export function PluginsDialog() {
               </span>
             </div>
           ))}
-          {resource.data.pluginsUnavailable ? (
-            <p>暂时无法读取已安装插件。</p>
+          {resource.data.pluginsError ? (
+            <p role="alert">
+              {resource.data.pluginsError}
+              {resource.data.pluginsStale ? "。当前显示上次读取的插件。" : ""}
+            </p>
           ) : (
             !resource.data.plugins.length && <p>当前工作目录没有已安装插件。</p>
           )}
@@ -159,8 +169,11 @@ export function PluginsDialog() {
               </div>
             </div>
           ))}
-          {resource.data.mcpUnavailable ? (
-            <p>暂时无法读取 MCP 配置。</p>
+          {resource.data.mcpError ? (
+            <p role="alert">
+              {resource.data.mcpError}
+              {resource.data.mcpStale ? "。当前显示上次读取的配置。" : ""}
+            </p>
           ) : (
             !resource.data.mcp.length && <p>当前工作目录没有工具连接。</p>
           )}

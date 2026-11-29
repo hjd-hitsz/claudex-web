@@ -35,6 +35,8 @@ export function Activity({ item, cwd }) {
   const open = expanded ?? activityHasImage(item);
   const working = ["inProgress", "running"].includes(item.status);
   const failed = activityFailed(item);
+  const resultError =
+    item.resultStatus?.status !== "empty" && item.resultStatus?.error;
   if (isSubAgentItem(item)) {
     const agents = subAgents([item]);
     return (
@@ -77,7 +79,11 @@ export function Activity({ item, cwd }) {
       <button
         className="activity-summary"
         aria-expanded={open}
-        title={item.type === "commandExecution" ? item.command : undefined}
+        title={
+          item.type === "commandExecution"
+            ? item.command
+            : resultError || undefined
+        }
         onClick={() => setOpen(!open)}
       >
         {working ? (
@@ -91,6 +97,8 @@ export function Activity({ item, cwd }) {
         )}
         {failed ? (
           <AlertCircle size={14} aria-label="执行失败" />
+        ) : resultError ? (
+          <AlertCircle size={14} aria-label="结果读取失败" />
         ) : item.status === "completed" ? (
           <Check size={13} />
         ) : null}

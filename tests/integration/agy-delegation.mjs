@@ -31,7 +31,7 @@ const fixture = fileURLToPath(
 );
 await writeFile(
   join(bin, "agy"),
-  `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+  `#!/bin/sh\nexport AGY_FIXTURE_PROFILE="${root}/agy-home/.gemini/antigravity-cli"\nexec "${process.execPath}" "${fixture}" "$@"\n`,
   { mode: 0o700 },
 );
 await writeFile(join(bin, "systemctl"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
@@ -52,11 +52,15 @@ const config = {
   backgroundTaskDir: join(root, "background-terminal"),
 };
 const oldPath = process.env.PATH;
+const oldHome = process.env.HOME;
 const oldRuntime = process.env.XDG_RUNTIME_DIR;
 const oldEndpoint = process.env.ANTHROPIC_BASE_URL;
 const oldKey = process.env.ANTHROPIC_API_KEY;
 const oldAuth = process.env.ANTHROPIC_AUTH_TOKEN;
 process.env.PATH = bin + ":" + oldPath;
+const agyHome = join(root, "agy-home");
+await mkdir(agyHome);
+process.env.HOME = agyHome;
 process.env.XDG_RUNTIME_DIR = root;
 delete process.env.ANTHROPIC_AUTH_TOKEN;
 process.env.ANTHROPIC_API_KEY = "fixture";
@@ -913,6 +917,7 @@ try {
   await rm(socket, { force: true });
   for (const [key, value] of Object.entries({
     PATH: oldPath,
+    HOME: oldHome,
     XDG_RUNTIME_DIR: oldRuntime,
     ANTHROPIC_BASE_URL: oldEndpoint,
     ANTHROPIC_API_KEY: oldKey,

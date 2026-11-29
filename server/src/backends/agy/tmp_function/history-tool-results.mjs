@@ -3,20 +3,21 @@
 // session/rewind、session/revert 等原生操作也返回 -32601 Method not found。
 // 探测证据：read_file 完成时 ACP tool_call_update 未携带结果正文，原生
 // steps 表的工具记录保留同一 toolCallId 和提交给模型的输出。
+// 运行时校验 steps 列及实际记录编码，保留已找到的正文与读取状态。
 // 切换条件：原生分叉和回退保留工具上下文，或 ACP 事件提供完整工具结果。
 // 登记见 docs/future_plan.md#缺口登记。
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { nativePath } from "./native-history-index.mjs";
-import { nativeHistoryRoot } from "./native-history-transaction.mjs";
+import { nativeStepsFailure, withNativeSteps } from "./native-steps.mjs";
 
-const nativeIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 // agy 1.5.18 的 steps.step_payload 使用 Protobuf。只读取有界字段，
 // 工具参数、权限及其余原生会话内容继续保存在原库。
 function bytesAt(message, field) {
+  if (message === undefined) return;
+  if (!(message instanceof Uint8Array))
+    throw new Error("原生步骤字段应为 Protobuf BLOB");
   let offset = 0;
   const varint = () => {
     let value = 0;
@@ -29,6 +30,7 @@ function bytesAt(message, field) {
   };
   while (offset < message.length) {
     const tag = varint();
+    if (!Math.floor(tag / 8)) throw new Error("无效的 agy 原生字段编号");
     switch (tag % 8) {
       case 0:
         varint();
@@ -51,96 +53,113 @@ function bytesAt(message, field) {
       default:
         throw new Error("未知的 agy 原生字段格式");
     }
+    if (offset > message.length) throw new Error("无效的 agy 原生字段长度");
   }
-  return new Uint8Array();
 }
+
+const columns = [
+  "idx",
+  "step_type",
+  "status",
+  "step_format",
+  "metadata",
+  "step_payload",
+];
+const noBody = { status: "empty", error: "原生工具记录没有正文" };
+const notFound = { status: "notFound", error: "原生历史中找不到该工具结果" };
 
 export function findAgyToolResults(
   callIds,
   nativeIds,
-  agentInfo,
   { home = homedir(), limit = Infinity } = {},
 ) {
   const results = new Map();
-  if (
-    agentInfo?.name !== "Antigravity ACP Server" ||
-    agentInfo.version !== "1.5.18"
-  )
-    return results;
   const missing = new Set(callIds);
   const directory = join(home, ".gemini", "antigravity-cli");
+  let failure;
   for (const id of new Set(nativeIds)) {
-    if (!missing.size || !nativeIdPattern.test(id)) continue;
-    let db;
+    if (!missing.size) break;
     try {
-      const path =
-        nativePath(directory, "conversations/" + id + ".db") ??
-        nativePath(directory, nativeHistoryRoot + "/archived/" + id + ".db");
-      if (!path) continue;
-      db = new DatabaseSync(path, { readOnly: true });
-      // step_type 132 stores generic tool results. Metadata field 4 holds the
-      // native call, and the tool response text is at payload fields 140/2/1.
-      const rows = db
-        .prepare(
-          "SELECT metadata, step_payload FROM steps WHERE step_type = 132 AND status = 3 AND step_format = 0 ORDER BY idx DESC",
-        )
-        .iterate();
-      for (const { metadata, step_payload } of rows) {
-        if (!metadata || !step_payload) continue;
-        const call = bytesAt(metadata, 4);
-        const callId = utf8.decode(bytesAt(call, 1));
-        if (!missing.has(callId)) continue;
-        const tool = utf8.decode(bytesAt(call, 2));
-        const text = utf8.decode(
-          bytesAt(bytesAt(bytesAt(step_payload, 140), 2), 1),
-        );
-        if (text) {
-          results.set(callId, {
-            nativeId: id,
-            tool,
-            text:
-              text.length > limit
-                ? text.slice(0, limit).toWellFormed() + "…"
-                : text,
-          });
-          missing.delete(callId);
+      withNativeSteps(directory, id, columns, (db) => {
+        // Metadata field 4 identifies tool calls. The response is at 140/2/1.
+        const rows = db
+          .prepare(
+            "SELECT metadata, step_payload, step_format FROM steps WHERE step_type = 132 AND status = 3 ORDER BY idx DESC",
+          )
+          .iterate();
+        for (const { metadata, step_payload, step_format } of rows) {
+          try {
+            const call = bytesAt(metadata, 4);
+            const callId = utf8.decode(bytesAt(call, 1));
+            if (!callId) throw new Error("通用工具步骤缺少调用 ID");
+            if (!missing.has(callId)) continue;
+            if (step_format !== 0)
+              throw new Error("不支持的工具步骤编码：" + step_format);
+            const tool = utf8.decode(bytesAt(call, 2));
+            const text = utf8.decode(
+              bytesAt(bytesAt(bytesAt(step_payload ?? undefined, 140), 2), 1),
+            );
+            results.set(
+              callId,
+              text
+                ? {
+                    status: "available",
+                    nativeId: id,
+                    tool,
+                    text:
+                      text.length > limit
+                        ? text.slice(0, limit).toWellFormed() + "…"
+                        : text,
+                  }
+                : noBody,
+            );
+            missing.delete(callId);
+          } catch (error) {
+            failure ??= nativeStepsFailure(error);
+          }
+          if (!missing.size) break;
         }
-        if (!missing.size) break;
-      }
+      });
     } catch (error) {
-      // A missing or newer native layout leaves the observed ACP call intact.
-      if (error.code !== "SQLITE_BUSY")
-        console.warn("读取 agy 历史工具结果失败：" + error.message);
-    } finally {
-      db?.close();
+      const status = nativeStepsFailure(error);
+      if (!failure || status.status === "busy") failure = status;
     }
   }
+  for (const id of missing) results.set(id, failure ?? notFound);
   return results;
 }
 
-export function restoreAgyToolResults(turns, nativeIds, agentInfo, home) {
+export function restoreAgyToolResults(
+  turns,
+  nativeIds,
+  { home, refresh = true } = {},
+) {
   const items = turns.flatMap(({ items }) =>
     items.filter(
       (item) =>
         item.type === "mcpToolCall" &&
         item.status === "completed" &&
-        !item.result,
+        !item.result &&
+        (refresh || !item.resultStatus),
     ),
   );
   const results = findAgyToolResults(
     items.map(({ id }) => id),
     nativeIds,
-    agentInfo,
     { home, limit: 4000 },
   );
   for (const item of items) {
     const result = results.get(item.id);
-    if (!result) continue;
+    if (result.status !== "available") {
+      item.resultStatus = result;
+      continue;
+    }
     const { nativeId, tool, text } = result;
     item.result = {
       content: [{ type: "text", text }],
     };
     item.nativeTool = tool;
     item.resultArchive = nativeId;
+    item.resultStatus = { status: "available" };
   }
 }

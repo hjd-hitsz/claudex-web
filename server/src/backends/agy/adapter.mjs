@@ -160,6 +160,11 @@ export function createAgyAdapter({
     const allTurns = recent
       ? [...s.turns.filter(({ id }) => id !== recent.id), recent]
       : s.turns;
+    sessions.toolResults(
+      allTurns.filter((turn) => turn.status !== "inProgress"),
+      [s.nativeId, s.previousNativeId],
+      { refresh: false },
+    );
     const tasks = Object.values(state.tasks).filter(
       ({ parentId }) => parentId === id,
     );
@@ -267,12 +272,22 @@ export function createAgyAdapter({
     if (method === "turn/steer")
       return sessions.steer(s, p.expectedTurnId, item, options, inputs);
     const id = randomUUID();
+    const accepted = Promise.withResolvers();
     sessions
-      .replace(s, { id, items: [item] }, options, inputs)
-      .catch((e) =>
-        notify("error", { threadId: s.id, error: { message: e.message } }),
+      .replace(s, { id, items: [item] }, options, inputs, accepted)
+      .then(
+        ({ turn }) => {
+          accepted.reject(
+            new Error(turn.error?.message || "Antigravity 消息已取消"),
+          );
+        },
+        (e) => {
+          accepted.reject(e);
+          notify("error", { threadId: s.id, error: { message: e.message } });
+        },
       )
       .finally(execution.wake);
+    await accepted.promise;
     return { turn: { id, status: "inProgress", items: [] } };
   }
 
@@ -281,15 +296,32 @@ export function createAgyAdapter({
     const cwd = session?.cwd || p.cwd || config.defaultCwd;
     const directories = session ? [cwd] : p.cwds || [cwd];
     const data = await Promise.all(
-      directories.map(async (directory) => ({
-        cwd: directory,
-        skills: (await projectSkills(await realpath(directory))).map(
-          ({ text, ...skill }) => skill,
-        ),
-      })),
+      directories.map(async (cwd) => {
+        const { skills, errors } = await realpath(cwd)
+          .then(projectSkills)
+          .catch((error) => ({
+            skills: [],
+            errors: [`无法读取项目技能：${cwd}（${error.code ?? error.name}）`],
+          }));
+        return {
+          cwd,
+          skills: skills.map(({ text, ...skill }) => skill),
+          status: errors.length
+            ? skills.length
+              ? "partial"
+              : "failed"
+            : skills.length
+              ? "ready"
+              : "empty",
+          errors,
+        };
+      }),
     );
-    const commands = await sessions.commands(session?.id);
-    return { data, commands };
+    try {
+      return { data, commands: await sessions.commands(session?.id) };
+    } catch (error) {
+      return { data, commandsError: error.message };
+    }
   }
 
   async function request(method, p) {
@@ -302,11 +334,13 @@ export function createAgyAdapter({
     if (handler) return handler(p);
     if (background.has(method)) return background.get(method)(p);
     if (plugins.has(method)) return plugins.get(method)(p);
-    if (method === "model/list")
-      return { data: (await sessions.catalogue()).models };
+    if (method === "model/list") {
+      const { models, catalogue } = await sessions.catalogue();
+      return { data: models, catalogue };
+    }
     if (method === "config/read") {
-      const { model, effort } = await sessions.catalogue();
-      return { config: { model, model_reasoning_effort: effort } };
+      const { model, effort, catalogue } = await sessions.catalogue();
+      return { config: { model, model_reasoning_effort: effort }, catalogue };
     }
     if (method === "account/read")
       return { account: { type: "agy", usageSupported: true } };
@@ -431,6 +465,7 @@ export function createAgyAdapter({
         params: {
           ready,
           error,
+          capabilities: sessions.capabilities(),
           questions,
           delegationTasks: pending,
           activeTurns: Object.fromEntries(

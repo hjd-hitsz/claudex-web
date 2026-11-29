@@ -25,7 +25,12 @@ function fixture(manual, checkpoint) {
   };
   const events = [];
   const emit = (method, params) => events.push({ method, params });
-  const { track } = createAgyCompactions(checkpoint);
+  const { track } = createAgyCompactions(() => {
+    const result = checkpoint();
+    return typeof result === "number"
+      ? { status: "found", checkpoint: result }
+      : result;
+  });
   const tracker = track(activity, emit);
   tracker.prepare("native");
   return { tracker, activity, events, emit };
@@ -142,10 +147,9 @@ test("本轮只记录 ACP 提供的字段，包括显式的零", () => {
   });
 });
 
-test("读取版本匹配的原生已完成检查点，忽略普通和未完成步骤", async () => {
+test("按步骤结构读取原生已完成检查点，忽略普通和未完成步骤", async () => {
   const directory = await mkdtemp(join(tmpdir(), "agy-checkpoint-"));
   const id = "7dd340b8-cc05-4a79-a4a1-e43c176b72cf";
-  const agent = { name: "Antigravity ACP Server", version: "1.5.18" };
   try {
     await mkdir(join(directory, "conversations"));
     const db = new DatabaseSync(join(directory, "conversations", id + ".db"));
@@ -157,19 +161,33 @@ test("读取版本匹配的原生已完成检查点，忽略普通和未完成�
     } finally {
       db.close();
     }
-    assert.equal(readAgyCheckpoint(id, agent, directory), 3);
-    assert.equal(readAgyCheckpoint("../elsewhere", agent, directory), null);
+    assert.deepEqual(readAgyCheckpoint(id, directory), {
+      status: "found",
+      checkpoint: 3,
+    });
     assert.equal(
-      readAgyCheckpoint(id, { ...agent, version: "1.5.19" }, directory),
-      3,
+      readAgyCheckpoint("../elsewhere", directory).status,
+      "notFound",
     );
-    assert.equal(
-      readAgyCheckpoint(id, { ...agent, version: "1.5.20" }, directory),
-      null,
+    const changed = new DatabaseSync(
+      join(directory, "conversations", id + ".db"),
     );
+    changed.exec("ALTER TABLE steps RENAME COLUMN idx TO sequence");
+    changed.close();
+    assert.match(readAgyCheckpoint(id, directory).error, /缺少列：idx/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("自动整理跟踪读取失败时保留原因，不增加整理次数", () => {
+  let latest = 4;
+  const { tracker, activity } = fixture(false, () => latest);
+  latest = { status: "busy", error: "SQLITE_BUSY" };
+  assert.equal(tracker.finish().status, "unconfirmed");
+  assert.equal(activity.turn.compaction.error, "SQLITE_BUSY");
+  assert.equal(countAgyCompactions([activity.turn]), 0);
+  assert.deepEqual(activity.turn.items, []);
 });
 
 test("agy 整理拒绝进行中的委派和未结算的当前结果回投", async (t) => {

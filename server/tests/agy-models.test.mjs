@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { acpConfiguration } from "../src/backends/agy/acp-models.mjs";
+import {
+  acpConfiguration,
+  applyAcpSelection,
+} from "../src/backends/agy/acp-models.mjs";
 import { createAgyModelCatalogue } from "../src/backends/agy/model-catalogue.mjs";
 
-test("Antigravity 目录按可用原生版本过滤，并保留各模型的独立思考档位", () => {
+test("Antigravity 目录按可用原生模型过滤，并保留各模型的独立思考档位", () => {
   const native = {
     models: {
       currentModelId: "gemini-3.8-flash-high",
@@ -70,6 +73,29 @@ test("Antigravity 目录按可用原生版本过滤，并保留各模型的独�
   );
 });
 
+test("Antigravity 拒绝缺失档位选项或原生响应未应用的档位", async () => {
+  const entry = {
+    nativeId: "fixture",
+    config: { model: "gemini", effort: "low", effortOptionId: "thinking" },
+    client: {
+      call: async () => ({
+        configOptions: [
+          { category: "thought_level", currentValue: "low", id: "thinking" },
+        ],
+      }),
+    },
+  };
+  await assert.rejects(
+    applyAcpSelection(entry, { effort: "high" }, {}),
+    /未应用推理档位「high」/,
+  );
+  delete entry.config.effortOptionId;
+  await assert.rejects(
+    applyAcpSelection(entry, { effort: "high" }, {}),
+    /未应用推理档位「high」/,
+  );
+});
+
 test("Antigravity 目录合并首次读取，定时刷新并在失败时保留上次目录", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const published = [];
@@ -88,24 +114,31 @@ test("Antigravity 目录合并首次读取，定时刷新并在失败时保留�
     models: [{ model: "gemini-first" }],
   };
   requests[0].resolve(previous);
-  assert.equal(await first, previous);
+  const ready = await first;
+  assert.deepEqual(ready, { ...previous, catalogue: { status: "ready" } });
   t.mock.timers.tick(299999);
   assert.equal(requests.length, 1);
 
   t.mock.timers.tick(1);
   assert.equal(requests.length, 2);
-  assert.equal(await catalogue.get(), previous);
+  assert.equal(await catalogue.get(), ready);
   requests[1].reject(new Error("ACP 暂时不可用"));
   await setImmediate();
-  assert.equal(await catalogue.get(), previous);
-  assert.deepEqual(published, [previous]);
+  const stale = await catalogue.get();
+  assert.equal(stale.models, ready.models);
+  assert.equal(stale.catalogue.status, "stale");
+  assert.match(stale.catalogue.error, /ACP 暂时不可用/);
+  assert.deepEqual(published, [ready, stale]);
 
   t.mock.timers.tick(300000);
   const updated = { model: "gemini-next", models: [{ model: "gemini-next" }] };
   requests[2].resolve(updated);
   await setImmediate();
-  assert.equal(await catalogue.get(), updated);
-  assert.deepEqual(published, [previous, updated]);
+  assert.deepEqual(await catalogue.get(), {
+    ...updated,
+    catalogue: { status: "ready" },
+  });
+  assert.deepEqual(published, [ready, stale, await catalogue.get()]);
   catalogue.close();
   t.mock.timers.tick(300000);
   assert.equal(requests.length, 3);

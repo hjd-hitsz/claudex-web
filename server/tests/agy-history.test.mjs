@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { createAcpSessions } from "../src/backends/agy/acp-session.mjs";
+import { savedAgyAgent } from "../src/backends/agy/native-agent.mjs";
 import { createAgyStore } from "../src/backends/agy/session-store.mjs";
 import { readArchivedToolOutput } from "../src/backends/agy/archived-tool-output.mjs";
 import {
@@ -186,24 +187,234 @@ test("已归档的 agy SQLite 保留工具全文，历史卡片引用原生调�
   } finally {
     db.close();
   }
-  const agentInfo = { name: "Antigravity ACP Server", version: "1.5.18" };
   const item = { id: callId, type: "mcpToolCall", status: "completed" };
-  restoreAgyToolResults(
-    [turn("archived", [item])],
-    [nativeId],
-    agentInfo,
-    directory,
-  );
+  restoreAgyToolResults([turn("archived", [item])], [nativeId], {
+    home: directory,
+  });
   assert.equal(item.resultArchive, nativeId);
   assert.ok(item.result.content[0].text.length <= 4001);
-  const found = findAgyToolResults([callId], [nativeId], agentInfo, {
+  const found = findAgyToolResults([callId], [nativeId], {
     home: directory,
   });
   assert.deepEqual(found.get(callId), {
+    status: "available",
     nativeId,
     tool: "Read",
     text: payload,
   });
+  assert.equal(item.resultStatus.status, "available");
+  const locked = new DatabaseSync(join(archive, nativeId + ".db"));
+  try {
+    locked.exec("BEGIN EXCLUSIVE");
+    const busy = findAgyToolResults([callId], [nativeId], {
+      home: directory,
+    }).get(callId);
+    assert.equal(busy.status, "busy");
+    assert.match(busy.error, /SQLITE_BUSY/);
+  } finally {
+    locked.close();
+  }
+  const changed = new DatabaseSync(join(archive, nativeId + ".db"));
+  changed.exec("ALTER TABLE steps RENAME COLUMN metadata TO entry");
+  changed.close();
+  const invalid = findAgyToolResults([callId], [nativeId], {
+    home: directory,
+  }).get(callId);
+  assert.equal(invalid.status, "incompatible");
+  assert.match(invalid.error, /缺少列：metadata/);
+});
+
+test("摘要库角色证据区分匹配、不同和缺失", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "agy-role-evidence-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  assert.match(
+    (await savedAgyAgent("id", directory)).error,
+    /缺少原生会话摘要库/,
+  );
+  const db = new DatabaseSync(join(directory, "conversation_summaries.db"));
+  db.exec(
+    "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, agent_name TEXT)",
+  );
+  db.exec(
+    "INSERT INTO conversation_summaries VALUES ('x', 'claudex-secretary'), ('y', 'default'), ('z', NULL)",
+  );
+  db.close();
+  assert.equal((await savedAgyAgent("x", directory)).status, "matched");
+  assert.equal((await savedAgyAgent("y", directory)).status, "mismatch");
+  assert.equal((await savedAgyAgent("z", directory)).status, "unknown");
+});
+
+test("ACP 协议和单项能力分别核对", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "agy-acp-capabilities-"));
+  const calls = [];
+  let protocolVersion = 1;
+  const sessions = createAcpSessions({
+    getBackend: () => ({ stateDir: directory }),
+    emit() {},
+    readAgent: async () => ({ status: "matched" }),
+    createClient: () => ({
+      async call(method) {
+        calls.push(method);
+        if (method === "initialize")
+          return { protocolVersion, agentInfo: { name: "Unknown runtime" } };
+        return { sessionId: "catalogue", configOptions: [] };
+      },
+      close() {},
+    }),
+  });
+  t.after(() => {
+    sessions.close();
+    return rm(directory, { recursive: true, force: true });
+  });
+  await sessions.connect("fixture");
+  assert.equal(sessions.error(), "");
+  assert.equal(sessions.capabilities().resume, false);
+  const saved = { id: "web", nativeId: "original" };
+  await assert.rejects(sessions.replay(saved), /session\/load/);
+  await assert.rejects(sessions.prepareHistory(saved), /systemPrompt\.append/);
+  assert.equal(saved.nativeId, "original");
+  assert(!calls.includes("session/resume"));
+  protocolVersion = 2;
+  await assert.rejects(
+    sessions.connect("fixture"),
+    /Claudex：1，Antigravity：2/,
+  );
+});
+
+async function roleFixture(t, readAgent) {
+  const directory = await mkdtemp(join(tmpdir(), "agy-role-"));
+  const store = createAgyStore(directory);
+  const calls = [];
+  const warnings = t.mock.method(console, "warn", () => {});
+  let nextNativeId = 0;
+  const sessions = createAcpSessions({
+    store,
+    getBackend: () => ({ stateDir: directory }),
+    execution: { prepareMcp() {} },
+    emit() {},
+    readAgent,
+    createClient({ agent, onUpdate }) {
+      return {
+        async call(method, params) {
+          calls.push({ agent, method, params });
+          if (method === "initialize")
+            return {
+              protocolVersion: 1,
+              agentCapabilities: {
+                sessionCapabilities: { resume: {}, close: {} },
+                _meta: { antigravity: { systemPrompt: { append: true } } },
+              },
+            };
+          if (method === "session/new")
+            return { sessionId: "new-native-" + ++nextNativeId };
+          if (method === "session/prompt" && agent === "claudex-compactor") {
+            onUpdate("session/update", {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: '{"summary":"续接记录"}' },
+              },
+            });
+            return { stopReason: "end_turn" };
+          }
+          return { sessionId: params.sessionId };
+        },
+        close() {},
+      };
+    },
+  });
+  t.after(async () => {
+    sessions.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await sessions.connect("fixture");
+  await sessions.catalogue();
+  calls.length = 0;
+  return { directory, store, sessions, calls, warnings };
+}
+
+const unknownRole = { status: "unknown", error: "缺少角色证据" };
+
+test("prepareSession 允许角色未确认的既有会话和新会话，按秘书配置发送诊断", async (t) => {
+  const { directory, sessions, calls, warnings } = await roleFixture(
+    t,
+    async () => unknownRole,
+  );
+  const original = { id: "existing", cwd: directory, nativeId: "original" };
+  assert.equal((await sessions.prepareHistory(original)).nativeId, "original");
+  const fresh = await sessions.prepareHistory({ id: "fresh", cwd: directory });
+  assert.match(fresh.nativeId, /^new-native-/);
+  assert.deepEqual(
+    calls.map(({ method }) => method),
+    [
+      "initialize",
+      "session/resume",
+      "initialize",
+      "session/new",
+      "session/close",
+      "initialize",
+      "session/resume",
+    ],
+  );
+  for (const { method, params } of calls)
+    if (method === "session/new" || method === "session/resume")
+      assert(params._meta.antigravity.systemPrompt.append);
+  for (const id of ["original", fresh.nativeId])
+    assert(
+      warnings.mock.calls.some(({ arguments: [message] }) =>
+        message.includes(`角色未确认 (${id}) 缺少角色证据`),
+      ),
+    );
+});
+
+test("prepareSession 对已确认的角色不匹配仍使用新原生会话", async (t) => {
+  const { directory, sessions, calls, warnings } = await roleFixture(
+    t,
+    async (id) =>
+      id === "original"
+        ? { status: "mismatch", agent: "default" }
+        : { status: "matched" },
+  );
+  const entry = await sessions.prepareHistory({
+    id: "existing",
+    cwd: directory,
+    nativeId: "original",
+  });
+  assert.match(entry.nativeId, /^new-native-/);
+  assert.deepEqual(
+    calls
+      .filter(({ method }) => method === "session/resume")
+      .map(({ params }) => params.sessionId),
+    [entry.nativeId],
+  );
+  assert.equal(warnings.mock.callCount(), 0);
+});
+
+test("createNative 在角色未确认时完成整理并保存带诊断的检查点", async (t) => {
+  const { directory, store, sessions, warnings } = await roleFixture(
+    t,
+    async () => unknownRole,
+  );
+  const before = {
+    id: "web",
+    cwd: directory,
+    nativeId: "original",
+    turns: [turn("first")],
+  };
+  await store.change((data) => (data.sessions.web = before));
+  await sessions.compact(before).completion;
+  const after = (await store.read()).sessions.web;
+  assert.equal(after.id, before.id);
+  assert.equal(after.previousNativeId, before.nativeId);
+  assert.match(after.nativeId, /^new-native-/);
+  assert.deepEqual(after.contextCheckpoint, {
+    summary: "续接记录",
+    throughTurnId: "first",
+    pending: true,
+  });
+  assert.equal(after.turns.at(-1).compaction.status, "completed");
+  assert.equal(after.turns.at(-1).compaction.roleWarning, unknownRole.error);
+  assert.match(warnings.mock.calls[0].arguments[0], /角色未确认.*缺少角色证据/);
 });
 
 test("改写拒绝轮次、排队、整理、委派与待投递结果占用", () => {

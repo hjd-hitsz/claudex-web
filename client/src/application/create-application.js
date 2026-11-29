@@ -92,11 +92,20 @@ export function createApplication() {
       get().current?.id !== current?.id
     )
       return;
+    const sameScope =
+      get().skillsContext?.cwd === cwd &&
+      get().skillsContext?.threadId === current?.id;
+    const previousSkills = sameScope ? get().skills : [];
+    const errors = result.data.flatMap((entry) => entry.errors || []);
+    const skills = result.data.flatMap((entry) => entry.skills || []);
+    const stale = errors.length && !skills.length && previousSkills.length;
     set({
-      skills: result.data.flatMap((entry) => entry.skills || []),
+      skills: stale ? previousSkills : skills,
       nativeCommands: result.commands || [],
       nativeAgents: result.agents || [],
       skillsContext: { cwd, threadId: current?.id },
+      skillsError: [...errors, result.commandsError].filter(Boolean).join("。"),
+      skillsStale: Boolean(stale),
     });
   }
   const transport = createRpcClient({

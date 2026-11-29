@@ -106,12 +106,7 @@ export function createDelegations({
     if (tool === delegationStepToolName)
       return runtime.readStep({ id: entry.id }, input);
     if (tool === archivedToolOutput.name)
-      return readArchivedToolOutput(
-        store,
-        entry.id,
-        input,
-        sessions().agentInfo(),
-      );
+      return readArchivedToolOutput(store, entry.id, input);
     const target = { ask_codex: "codex", ask_claude: "claude" }[tool];
     if (!target) throw new Error("未知委派工具");
     const { input: send, turn, session } = activity;

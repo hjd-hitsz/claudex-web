@@ -66,7 +66,9 @@ export function ContextCard() {
           <small>{s.terminalOpen ? "已打开" : "打开"}</small>
         </button>
       </nav>
-      {(s.current?.backendId !== "agy" || backgroundTasks.tasks.length > 0) && (
+      {(s.current?.backendId !== "agy" ||
+        backgroundTasks.tasks.length > 0 ||
+        backgroundTasks.error) && (
         <BackgroundTaskList
           {...backgroundTasks}
           onSelect={(task) =>

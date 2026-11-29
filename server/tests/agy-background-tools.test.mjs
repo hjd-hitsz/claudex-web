@@ -70,19 +70,23 @@ test("agy 后台面板只读取当前会话委派的 Claudex 进程，并隔离�
   });
   const parent = { threadId: "parent" };
   const list = handler.get("thread/backgroundTasks/list");
-  assert.deepEqual(await list({ threadId: "empty" }), { tasks: [] });
+  assert.deepEqual(await list({ threadId: "empty" }), {
+    tasks: [],
+    status: "empty",
+  });
   assert.deepEqual(calls, []);
   assert.deepEqual(
     (await list(parent)).tasks.map(({ id }) => id),
     [job.id],
   );
-  assert.deepEqual(
-    await handler.get("thread/backgroundTerminals/list")(parent),
-    {
-      data: [{ processId: job.id, command: job.command, cwd: job.cwd }],
-      nextCursor: null,
-    },
+  const terminals = await handler.get("thread/backgroundTerminals/list")(
+    parent,
   );
+  assert.deepEqual(terminals.data, [
+    { processId: job.id, command: job.command, cwd: job.cwd },
+  ]);
+  assert.equal(terminals.status, "partial");
+  assert.match(terminals.error, /无法读取 2 个委派执行端/);
   const result = await handler.get("thread/backgroundTasks/read")({
     ...parent,
     taskId: job.id,
@@ -91,9 +95,12 @@ test("agy 后台面板只读取当前会话委派的 Claudex 进程，并隔离�
   assert.equal(result.truncated, true);
   const cancel = handler.get("thread/backgroundTasks/cancel");
   for (const taskId of [native.id, foreign.id])
-    await assert.rejects(cancel({ ...parent, taskId }), /没有此后台终端/);
+    await assert.rejects(cancel({ ...parent, taskId }), /无法读取/);
   await cancel({ ...parent, taskId: job.id });
-  await handler.get("thread/backgroundTerminals/clean")(parent);
+  await assert.rejects(
+    handler.get("thread/backgroundTerminals/clean")(parent),
+    /部分后台终端/,
+  );
   const expectedCancel = {
     name: "background_cancel",
     args: { job_id: job.id },
@@ -109,7 +116,8 @@ test("agy 后台面板只读取当前会话委派的 Claudex 进程，并隔离�
     new Set(["delegate", "unavailable"]),
   );
   offline = true;
-  assert.deepEqual(await list(parent), { tasks: [] });
+  assert.equal((await list(parent)).status, "failed");
+  assert.deepEqual((await list(parent)).tasks, []);
   await assert.rejects(
     handler.get("thread/backgroundTerminals/clean")(parent),
     /暂时无法停止/,
@@ -161,7 +169,11 @@ test("agy 列表独立读取，委派 MCP 状态按 ACP 会话隔离", async () 
   });
   const plugins = handlers.get("plugin/installed");
   const mcp = handlers.get("mcpServerStatus/list");
-  assert.deepEqual(await plugins({}), { marketplaces: [], unavailable: false });
+  assert.deepEqual(await plugins({}), {
+    marketplaces: [],
+    unavailable: false,
+    status: "empty",
+  });
   const live = {
     name: "claudex_delegation",
     status: "connected",
@@ -170,14 +182,12 @@ test("agy 列表独立读取，委派 MCP 状态按 ACP 会话隔离", async () 
   assert.deepEqual((await mcp({ threadId: "open" })).data, [live]);
   assert.deepEqual((await mcp({ threadId: "pending" })).data, []);
   failed = "plugin";
-  assert.deepEqual(await plugins({}), { marketplaces: [], unavailable: true });
+  assert.equal((await plugins({})).status, "stale");
   assert.deepEqual((await mcp({ threadId: "open" })).data, [live]);
   failed = "mcp";
-  assert.deepEqual(await mcp({ threadId: "open" }), {
-    data: [live],
-    nextCursor: null,
-    unavailable: true,
-  });
+  const stale = await mcp({ threadId: "open" });
+  assert.deepEqual(stale.data, [live]);
+  assert.equal(stale.status, "stale");
   entries.delete("open");
   assert.deepEqual((await mcp({ threadId: "open" })).data, []);
 });

@@ -47,7 +47,11 @@ export function CompactionStatus({ entry }) {
     completed: automatic ? "已自动整理上下文" : "上下文整理完成",
     failed: automatic ? "自动整理上下文失败" : "上下文整理失败",
     interrupted: "上下文整理已中断",
-    unconfirmed: entry.commandFinished ? "整理命令已执行" : "整理结果待确认",
+    unconfirmed: entry.error
+      ? "无法确认整理结果"
+      : entry.commandFinished
+        ? "整理命令已执行"
+        : "整理结果待确认",
   };
   return (
     <div
@@ -66,9 +70,16 @@ export function CompactionStatus({ entry }) {
       <div className="compaction-status-content">
         <strong>
           {retryMessage || titles[entry.status]}
-          {entry.status === "failed" && entry.error ? `：${entry.error}` : ""}
+          {["failed", "unconfirmed"].includes(entry.status) && entry.error
+            ? `：${entry.error}`
+            : ""}
         </strong>
         <ProcessDuration timing={entry} working={working} />
+        {entry.status === "completed" && entry.roleWarning && (
+          <div className="compaction-role-note" title={entry.roleWarning}>
+            创建续接会话时角色未确认
+          </div>
+        )}
       </div>
       {entry.status === "reconnecting" ? (
         <button

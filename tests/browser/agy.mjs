@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { serveDemoSession } from "../helpers/browser-session.mjs";
 import { testElicitation } from "./elicitation.mjs";
 import { testDelegationList } from "./agy-delegation-list.mjs";
+import { testAgyCapabilityFailures } from "./agy-capability-failures.mjs";
 import {
   delegationResultFixture,
   testDelegationResult,
@@ -17,7 +18,7 @@ import {
   switchComposerBackend,
 } from "../helpers/settings-navigation.mjs";
 
-function fixture(delivery) {
+function fixture(delivery, capabilityFailures) {
   const cwd = "/demo/report";
   const thread = {
     id: "backend:agy:secretary",
@@ -99,6 +100,21 @@ function fixture(delivery) {
         content: [{ type: "text", text: "请核对技术证据并写成报告。" }],
       },
       task,
+      ...(capabilityFailures
+        ? [
+            {
+              id: "tool-busy",
+              type: "mcpToolCall",
+              server: "agy",
+              tool: "read_file",
+              status: "completed",
+              resultStatus: {
+                status: "busy",
+                error: "原生会话数据库忙（SQLITE_BUSY），请稍后重试",
+              },
+            },
+          ]
+        : []),
       ...extraTasks.map(({ item }) => item),
       delivery.item,
       {
@@ -232,6 +248,7 @@ function fixture(delivery) {
     static OPEN = 1;
     readyState = 1;
     constructor() {
+      window.backendSocket = this;
       window.showFixturePermission = () => this.emit(permission);
       window.showFixtureElicitation = (id, params) =>
         this.emit({
@@ -275,6 +292,20 @@ function fixture(delivery) {
     send(message) {
       const { id, method, params = {} } = JSON.parse(message);
       window.fixtureRequests.push({ method, params });
+      if (
+        capabilityFailures &&
+        (method === "turn/start" ||
+          (method === "thread/name/set" && !window.fixtureAllowRename))
+      ) {
+        const message =
+          method === "turn/start"
+            ? "Antigravity 未应用推理档位「high」，请重新选择档位后发送"
+            : "原生会话数据库仍在使用，请关闭原生会话后重试";
+        queueMicrotask(() =>
+          this.emit({ id, error: { code: -32000, message } }),
+        );
+        return;
+      }
       if (
         method === "lan/backends/agy/role/read" &&
         !sessionStorage.roleReadFailed
@@ -478,7 +509,14 @@ function fixture(delivery) {
         return { projects };
       }
       if (method === "lan/projectless/read") return { directories: [] };
-      if (method === "thread/backgroundTasks/list") return { tasks: [] };
+      if (method === "thread/backgroundTasks/list")
+        return {
+          tasks: [],
+          ...(capabilityFailures && {
+            status: "failed",
+            error: "无法读取 1 个委派执行端的后台终端，请检查连接后重试",
+          }),
+        };
       if (method === "turn/start")
         return { turn: { id: "submitted", status: "inProgress", items: [] } };
       return {};
@@ -498,6 +536,7 @@ const output = process.env.AGY_BROWSER_OUTPUT_DIR
   : new URL("../../.cache/agy-browser/", import.meta.url);
 await mkdir(output, { recursive: true });
 const delivery = delegationResultFixture();
+const capabilityFailures = process.env.AGY_CAPABILITY_BROWSER_ONLY === "1";
 const listener = createServer(async (req, res) => {
   if (serveDemoSession(req, res)) return;
   try {
@@ -509,7 +548,7 @@ const listener = createServer(async (req, res) => {
         .toString()
         .replace(
           "<head>",
-          `<head><script>(${fixture.toString()})(${JSON.stringify(delivery)});</script>`,
+          `<head><script>(${fixture.toString()})(${JSON.stringify(delivery)},${capabilityFailures});</script>`,
         );
     res
       .writeHead(200, {
@@ -562,6 +601,14 @@ try {
   const delegate = page.getByRole("button", { name: /^本轮委派：/ });
   await delegate.waitFor();
   assert.equal(await delegate.count(), 1);
+  if (capabilityFailures) {
+    await testAgyCapabilityFailures({ page, context, output });
+    assert.deepEqual(errors, []);
+    await context.close();
+    listener.close();
+    await rm(profile, { recursive: true, force: true });
+    process.exit(0);
+  }
   await testElicitation({ page, output });
   if (process.env.ELICITATION_BROWSER_ONLY) {
     assert.deepEqual(errors, []);

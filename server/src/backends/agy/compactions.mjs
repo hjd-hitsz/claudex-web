@@ -17,7 +17,6 @@ export function createAgyCompactions(readCheckpoint = readAgyCheckpoint) {
     let entry;
     let native;
     let checkpoint;
-    let agent;
     let nativeId;
     const publish = () => {
       entries.set(session.id, entry);
@@ -36,10 +35,9 @@ export function createAgyCompactions(readCheckpoint = readAgyCheckpoint) {
     if (manual) start(turn.id, "manual");
 
     return {
-      prepare(id, agentInfo) {
+      prepare(id) {
         nativeId = id;
-        agent = agentInfo;
-        checkpoint = readCheckpoint(nativeId, agent);
+        checkpoint = readCheckpoint(nativeId);
       },
       update(update) {
         if (update.sessionUpdate === "compaction_summary_chunk") return true;
@@ -62,9 +60,17 @@ export function createAgyCompactions(readCheckpoint = readAgyCheckpoint) {
       },
       finish() {
         const next =
-          checkpoint == null ? null : readCheckpoint(nativeId, agent);
-        const saved = next != null && next > checkpoint;
-        if (!entry && saved)
+          !native && checkpoint ? readCheckpoint(nativeId) : undefined;
+        const readError = next && (next.error || checkpoint.error);
+        const previousIndex = checkpoint?.checkpoint ?? -1;
+        const nextIndex = next?.checkpoint ?? -1;
+        const saved = next && !readError && nextIndex > previousIndex;
+        const trackingError =
+          readError ||
+          (next && nextIndex < previousIndex
+            ? "原生检查点序号回退，请重新打开对话"
+            : undefined);
+        if (!entry && (saved || trackingError))
           entry = {
             id: turn.id,
             turnId: turn.id,
@@ -77,15 +83,18 @@ export function createAgyCompactions(readCheckpoint = readAgyCheckpoint) {
             ? "completed"
             : native?.status === "failed" || native?.status === "interrupted"
               ? native.status
-              : turn.status === "completed"
+              : trackingError || turn.status === "completed"
                 ? "unconfirmed"
                 : turn.status;
         entry = {
           ...entry,
           status,
           completedAt: nowSeconds(),
-          ...((native?.error || turn.error?.message) && {
-            error: native?.error || turn.error.message,
+          ...(activity.compactionRoleWarning && {
+            roleWarning: activity.compactionRoleWarning,
+          }),
+          ...((native?.error || trackingError || turn.error?.message) && {
+            error: native?.error || trackingError || turn.error.message,
           }),
         };
         turn.compaction = entry;

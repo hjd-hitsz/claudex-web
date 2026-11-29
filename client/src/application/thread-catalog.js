@@ -314,17 +314,28 @@ export function createThreadCatalog({
     });
     pendingForks = [...new Set([...pendingForks, r.thread.id])];
     persist("cx-pending-forks", pendingForks);
-    await rpc("thread/name/set", {
-      threadId: r.thread.id,
-      name,
-    });
-    records.updateThreadName(r.thread.id, name);
-    notice("已创建对话分支");
+    let titleError;
+    try {
+      await rpc("thread/name/set", { threadId: r.thread.id, name });
+      records.updateThreadName(r.thread.id, name);
+      r.thread = { ...r.thread, name };
+      notice("已创建对话分支");
+    } catch (error) {
+      titleError = "分支已创建，标题同步失败：" + error.message;
+    }
     if (opening === navigation.opening)
       await navigation.openThread(r.thread.id, {
-        forkResult: { ...r, thread: { ...r.thread, name } },
+        forkResult: r,
       });
-    await loadThreads();
+    if (titleError) {
+      if (get().current?.id === r.thread.id)
+        set({
+          modal: { type: "rename", thread: r.thread, name, error: titleError },
+        });
+      else notice(titleError, 8000);
+    }
+    await loadThreads().catch(report);
+    return { thread: r.thread, titleError };
   }
   function applyThreadFolder(thread) {
     const known =

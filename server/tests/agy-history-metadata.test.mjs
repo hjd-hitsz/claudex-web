@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { execFileSync, fork } from "node:child_process";
+import { fork } from "node:child_process";
 import { once } from "node:events";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import {
   mkdir,
   mkdtemp,
@@ -211,6 +213,10 @@ test("agy 历史只修改已核对的 annotation、缓存条目和 SQLite 会话
   const db = new DatabaseSync(join(directory, summaryDb));
   db.exec("PRAGMA user_version = 4");
   db.close();
+  openHistoryIndex(directory).close();
+  const changed = new DatabaseSync(join(directory, summaryDb));
+  changed.exec("ALTER TABLE conversation_summaries ADD COLUMN extra TEXT");
+  changed.close();
   assert.throws(() => openHistoryIndex(directory), /格式/);
 });
 
@@ -403,30 +409,133 @@ test("agy 删除时网页状态保存失败，恢复文件、二进制摘要和�
   );
 });
 
-test("没有 agy 原生映射或使用模拟运行时的操作不触碰原生历史", async (t) => {
+test("无原生映射时仅保存网页标题，原生格式兼容时接受任意运行时标识", async (t) => {
   const { directory, read } = await fixture(t);
   const original = await read(annotation);
-  for (const options of [
-    { data: state({ ...session, nativeId: undefined }) },
-    { agent: { name: "Fixture", version: "1.5.18" } },
-  ]) {
-    const history = operations(directory, options);
-    await history.apply("thread/name/set", { name: "Local only" });
-    assert.equal(history.data.sessions.web.name, "Local only");
-    assert.deepEqual(await read(annotation), original);
-    assert.deepEqual(history.events, [
-      ["thread/name/updated", "web", "Local only"],
-    ]);
-  }
-  const incompatible = operations(directory, {
-    agent: { name: "Antigravity ACP Server", version: "1.6.0" },
+  const local = operations(directory, {
+    data: state({ ...session, nativeId: undefined }),
   });
-  await assert.rejects(incompatible.apply("thread/delete"), /尚未验证/);
+  await local.apply("thread/name/set", { name: "Local only" });
   assert.deepEqual(await read(annotation), original);
+  const native = operations(directory, {
+    agent: { name: "Fixture", version: "unreported" },
+  });
+  await native.apply("thread/name/set", { name: "New title" });
   assert.equal(
-    execFileSync("flock", ["--version"], { encoding: "utf8" }).startsWith(
-      "flock",
-    ),
-    true,
+    (await read(annotation)).toString(),
+    'title:"New title" tags:"retain"',
   );
+  assert.deepEqual(native.events, [
+    ["thread/name/updated", "web", "New title"],
+  ]);
+});
+
+test("缺库时归档和恢复明确失败，目标文件已就位时幂等成功", async (t) => {
+  const { directory, read } = await fixture(t);
+  const history = operations(directory);
+  await history.apply("thread/archive");
+  await history.apply("thread/archive");
+  assert.equal(history.data.sessions.web.archived, true);
+  await assert.rejects(read(dbPath), { code: "ENOENT" });
+  await history.apply("thread/unarchive");
+  await history.apply("thread/unarchive");
+  assert.equal(history.data.sessions.web.archived, false);
+  await read(dbPath);
+  await rm(join(directory, dbPath));
+  history.events.length = 0;
+  for (const method of ["thread/archive", "thread/unarchive"])
+    await assert.rejects(
+      history.apply(method),
+      /找不到 agy 原生会话数据库，可使用删除清理网页记录/,
+    );
+  assert.deepEqual(history.events, []);
+});
+
+test("原生库和残留均已移除时，删除只保存网页状态并发出删除事件", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "agy-missing-history-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const history = operations(directory);
+  assert.deepEqual(await history.apply("thread/delete"), {});
+  assert.equal(history.data.sessions.web.deleted, true);
+  assert.equal(history.data.sessions.web.nativeHistoryOperation, undefined);
+  assert.deepEqual(history.events, [["thread/deleted", "web", undefined]]);
+  await assert.rejects(readdir(join(directory, ".claudex-history")), {
+    code: "ENOENT",
+  });
+});
+
+test("原生库已移除时，删除清理剩余索引与侧车并保留其他会话", async (t) => {
+  const { directory, read, rows, paths } = await fixture(t);
+  const control = await read(controlDbPath);
+  const originalRows = rows();
+  const orphan = dbPath + "-wal";
+  await rm(join(directory, dbPath));
+  await writeFile(join(directory, orphan), "target orphan");
+  const history = operations(directory);
+  assert.deepEqual(await history.apply("thread/delete"), {});
+  assert.equal(history.data.sessions.web.deleted, true);
+  assert.deepEqual(history.events, [["thread/deleted", "web", undefined]]);
+  assert.deepEqual(rows(), [originalRows[1]]);
+  for (const path of [
+    dbPath,
+    orphan,
+    annotation,
+    "brain/" + nativeId + "/transcript.jsonl",
+  ])
+    await assert.rejects(read(path), { code: "ENOENT" });
+  for (const path of paths.filter(
+    (path) => path.startsWith("cache/") || path.endsWith(".pb"),
+  ))
+    assert(!(await read(path)).includes(nativeId), path);
+  assert.deepEqual(await read(controlDbPath), control);
+});
+
+test("1.5.18 的损坏结构给出格式错误并保留旧标题", async (t) => {
+  const { directory, read } = await fixture(t);
+  const original = await read(annotation);
+  const db = new DatabaseSync(join(directory, dbPath));
+  db.exec("DROP TABLE trajectory_meta");
+  db.close();
+  const history = operations(directory);
+  await assert.rejects(
+    history.apply("thread/name/set", { name: "Rejected" }),
+    /格式/,
+  );
+  assert.deepEqual(await read(annotation), original);
+  assert.deepEqual(history.events, []);
+});
+
+test("独立回读看到只读快照时回滚已写入的 annotation", async (t) => {
+  const { directory, read } = await fixture(t);
+  const original = await read(annotation);
+  const path = join(directory, annotation);
+  const readDisk = fs.readFile;
+  let observed;
+  const override = t.mock.method(fs, "readFile", async (file, ...args) => {
+    const current = await readDisk(file, ...args);
+    if (
+      file === path &&
+      current.toString().includes('title:"After"') &&
+      !observed
+    ) {
+      observed = current;
+      return original;
+    }
+    return current;
+  });
+  syncBuiltinESMExports();
+  try {
+    const history = operations(directory);
+    await assert.rejects(
+      history.apply("thread/name/set", { name: "After" }),
+      /原生历史回读不一致/,
+    );
+    assert.ok(observed);
+    assert.equal(history.data.sessions.web.name, "Before");
+    assert.deepEqual(history.events, []);
+    assert.deepEqual(await read(annotation), original);
+  } finally {
+    override.mock.restore();
+    syncBuiltinESMExports();
+  }
 });

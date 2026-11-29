@@ -10,5 +10,5 @@ for await (const chunk of process.stdin) {
 const { quota, plan_tier: plan } = JSON.parse(
   Buffer.concat(chunks, bytes).toString("utf8"),
 );
-if (quota && Object.keys(quota).length)
+if (quota !== undefined)
   await writePrivateFile(process.argv[2], JSON.stringify({ quota, plan }));

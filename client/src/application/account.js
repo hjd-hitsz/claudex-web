@@ -37,7 +37,7 @@ export function createAccount({ get, set, rpc, transport }) {
       20000,
     )
       .then((usage) => {
-        if (current()) set({ usage, usageError: "" });
+        if (current()) set({ usage, usageError: usage.error || "" });
       })
       .catch((error) => {
         if (current()) set({ usageError: error.message });

@@ -12,6 +12,27 @@ const unit = "claudex-web-restart-when-idle.service";
 const entry = fileURLToPath(import.meta.url);
 
 export function requestIdleRestart() {
+  let persistentUnit = false;
+  try {
+    const properties = execFileSync(
+      "systemctl",
+      ["--user", "show", unit, "-p", "FragmentPath", "-p", "Transient"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).split("\n");
+    persistentUnit =
+      properties.includes("Transient=no") &&
+      properties.some((line) => line.startsWith("FragmentPath=/"));
+  } catch {
+    // 源码部署也支持由 systemd 临时提交空闲等待任务。
+  }
+  const submitted = () =>
+    console.log("已提交网页空闲重启，进度记录在 " + unit + " 的日志。");
+  if (persistentUnit) {
+    execFileSync("systemctl", ["--user", "start", "--no-block", unit], {
+      stdio: "inherit",
+    });
+    return submitted();
+  }
   const environment = [
     "PORT",
     "CLAUDEX_WEB_CONFIG_DIR",
@@ -40,7 +61,7 @@ export function requestIdleRestart() {
     ],
     { stdio: "inherit" },
   );
-  console.log("已提交网页空闲重启，进度记录在 " + unit + " 的日志。");
+  submitted();
 }
 
 export async function watchForIdle() {

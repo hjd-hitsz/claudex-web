@@ -54,8 +54,11 @@ export function agyPluginMethods({
   entries,
   execCli = exec,
 }) {
+  const snapshots = new Map();
   async function catalog(args, cwd, parse) {
     const { executable, proxy } = getBackend();
+    const key = JSON.stringify([executable, cwd || defaultCwd, args]);
+    const previous = snapshots.get(args[0]);
     try {
       const { stdout } = await execCli(executable, args, {
         cwd: cwd || defaultCwd,
@@ -63,30 +66,42 @@ export function agyPluginMethods({
         encoding: "utf8",
         timeout: 5000,
       });
-      return { rows: parse(stdout), unavailable: false };
-    } catch {
-      return { rows: [], unavailable: true };
+      const rows = parse(stdout);
+      snapshots.set(args[0], { key, rows });
+      return {
+        rows,
+        unavailable: false,
+        status: rows.length ? "ready" : "empty",
+      };
+    } catch (error) {
+      const cached = previous?.key === key;
+      return {
+        rows: cached ? previous.rows : [],
+        unavailable: true,
+        status: cached ? "stale" : "failed",
+        error: `无法刷新 Antigravity ${args[0] === "plugin" ? "插件" : "MCP"}目录，请检查 CLI 连接后重试（${error.code ?? error.name}）`,
+      };
     }
   }
   return new Map([
     [
       "plugin/installed",
       async ({ cwd }) => {
-        const { rows: plugins, unavailable } = await catalog(
+        const { rows: plugins, ...status } = await catalog(
           ["plugin", "list", "--json"],
           cwd,
           parseAgyPlugins,
         );
         return {
           marketplaces: plugins.length ? [{ plugins }] : [],
-          unavailable,
+          ...status,
         };
       },
     ],
     [
       "mcpServerStatus/list",
       async (params) => {
-        const { rows, unavailable } = await catalog(
+        const { rows, ...status } = await catalog(
           ["mcp", "list"],
           params.cwd,
           parseAgyMcp,
@@ -105,10 +120,10 @@ export function agyPluginMethods({
               params,
               false,
             ),
-            unavailable,
+            ...status,
           };
         }
-        return { ...agyPage(rows, params, false), unavailable };
+        return { ...agyPage(rows, params, false), ...status };
       },
     ],
   ]);

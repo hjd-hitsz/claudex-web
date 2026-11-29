@@ -1,6 +1,7 @@
 // ACP 缺口：agy 1.5.18 的 session/rename、session/set_title、session/archive、
 // session/unarchive 和 session/delete 返回 -32601 Method not found。
 // 探测证据：CLI 以 flock 独占 presence/<id>.lock，SQLite 使用 WAL。
+// 移动前检查 WAL 和排他访问，提交网页状态前回读原生变更。
 // 切换条件：验证 ACP 元数据写入、恢复、删除及故障处理后移除此事务，
 // 见 docs/future_plan.md「改名、归档、删除同步到原生历史」。
 import { execFileSync } from "node:child_process";
@@ -108,6 +109,55 @@ function eraseSummary(db, id) {
   ).run(id);
 }
 
+async function otherConversationFiles(directory, nativeId) {
+  const locations = ["conversations", nativeHistoryRoot + "/archived"];
+  const groups = await Promise.all(
+    locations.map(async (location) => {
+      const path = nativePath(directory, location, "directory");
+      if (!path) return [];
+      return (await readdir(path))
+        .filter((name) => name.endsWith(".db") && name !== nativeId + ".db")
+        .map((name) => location + "/" + name);
+    }),
+  );
+  return new Set(groups.flat());
+}
+
+async function verifyAppliedHistory(directory, backup, plan, nativeId) {
+  for (const { path, after } of plan.files) {
+    const file = nativePath(directory, path);
+    if (!file || !(await readFile(file)).equals(after))
+      throw new Error("agy 原生历史回读不一致，请重试：" + path);
+  }
+  for (const { from, to, kind } of plan.moves) {
+    if (at(directory, backup, from, kind) || !at(directory, backup, to, kind))
+      throw new Error("agy 原生会话文件位置回读不一致，请重试：" + from);
+    if (from === plan.database)
+      verifyNativeConversation(
+        to.startsWith("backup/") ? backup : directory,
+        to.startsWith("backup/") ? to.slice(7) : to,
+        nativeId,
+      );
+  }
+  if (plan.visibility) {
+    const { db, parked, live, archived } = plan.visibility;
+    if (
+      Boolean(nativePath(directory, db)) !== live ||
+      Boolean(nativePath(directory, parked)) !== archived
+    )
+      throw new Error("agy 原生历史列表可见性与预期不符，请重试");
+  }
+  if (plan.deleteSummary) {
+    const readback = openHistoryIndex(directory);
+    try {
+      if (conversationSummary(readback, nativeId))
+        throw new Error("agy 原生历史列表仍包含已删除会话，请重试");
+    } finally {
+      readback.close();
+    }
+  }
+}
+
 export async function transactNativeHistory(directory, session, plan, save) {
   await mkdir(join(directory, journalRoot), { recursive: true, mode: 0o700 });
   nativePath(directory, journalRoot, "directory");
@@ -125,11 +175,24 @@ export async function transactNativeHistory(directory, session, plan, save) {
   let written = false;
   const applied = { files: [], moves: [] };
   try {
+    let otherFiles;
+    let summaryRows;
     if (journal.summary) {
       db = openHistoryIndex(directory);
       db.exec("BEGIN IMMEDIATE");
       const row = conversationSummary(db, session.nativeId);
+      if (!row && !plan.moves.length && !plan.files.length) {
+        db.exec("ROLLBACK");
+        await save();
+        return;
+      }
       if (row) await writePrivateFile(join(backup, "row"), serialize(row));
+      summaryRows = db
+        .prepare(
+          "SELECT count(*) AS count FROM conversation_summaries WHERE conversation_id IS NOT ?",
+        )
+        .get(session.nativeId).count;
+      otherFiles = await otherConversationFiles(directory, session.nativeId);
     }
     for (const [key, { path, before, after }] of plan.files.entries()) {
       if (before) await writePrivateFile(join(backup, key + ".before"), before);
@@ -164,8 +227,21 @@ export async function transactNativeHistory(directory, session, plan, save) {
     }
     if (db) {
       eraseSummary(db, session.nativeId);
+      const remaining = db
+        .prepare("SELECT count(*) AS count FROM conversation_summaries")
+        .get().count;
+      const remainingFiles = await otherConversationFiles(
+        directory,
+        session.nativeId,
+      );
+      if (
+        remaining !== summaryRows ||
+        [...otherFiles].some((file) => !remainingFiles.has(file))
+      )
+        throw new Error("agy 原生历史删除后其他会话记录发生变化，请重试");
       db.exec("COMMIT");
     }
+    await verifyAppliedHistory(directory, backup, plan, session.nativeId);
     await save(journal.key);
     written = true;
   } catch (error) {

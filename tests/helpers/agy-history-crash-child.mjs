@@ -2,7 +2,8 @@ import { once } from "node:events";
 import { createAgyStore } from "../../server/src/backends/agy/session-store.mjs";
 import { createAgyNativeHistoryActions } from "../../server/src/backends/agy/tmp_function/native-history-actions.mjs";
 
-const [directory, stateDirectory, method, point] = process.argv.slice(2);
+const [directory, stateDirectory, method, point, threadId = "web"] =
+  process.argv.slice(2);
 const store = createAgyStore(stateDirectory);
 const history = createAgyNativeHistoryActions({
   directory,
@@ -30,4 +31,4 @@ const history = createAgyNativeHistoryActions({
   },
 });
 const data = await store.read();
-await history.apply(method, data.sessions.web, {}, data);
+await history.apply(method, data.sessions[threadId], {}, data);

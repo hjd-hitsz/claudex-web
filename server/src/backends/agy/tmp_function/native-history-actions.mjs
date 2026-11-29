@@ -2,6 +2,7 @@
 // session/unarchive 和 session/delete 返回 -32601 Method not found。
 // 探测证据：ACP 与 CLI 读取标题 annotation；archived annotation 在两种列表
 // 中仍可见。移走会话数据库后 ACP 隐藏该会话，移回后恢复。
+// 运行时按原生会话 ID、文件位置及存储格式执行和回读。
 // 切换条件：验证 ACP 改名、归档/恢复及删除可跨进程回读后迁移暂存会话，
 // 见 docs/future_plan.md「改名、归档、删除同步到原生历史」。
 import { mkdir, readFile } from "node:fs/promises";
@@ -26,7 +27,6 @@ import {
   transactNativeHistory,
 } from "./native-history-transaction.mjs";
 
-const realAgent = "Antigravity ACP Server";
 const actions = {
   "thread/name/set": ["name", "thread/name/updated"],
   "thread/archive": ["archived", "thread/archived"],
@@ -98,13 +98,18 @@ async function nativePlan(directory, nativeId, method, title) {
   const live = nativePath(directory, db);
   const archive = nativePath(directory, parked);
   if (live && archive) throw new Error("agy 原生会话同时存在于历史和归档目录");
-  if (live || archive)
-    verifyNativeConversation(directory, live ? db : parked, nativeId);
+  const database = live ? db : archive ? parked : undefined;
+  const deleting = method === "thread/delete";
+  if (!database && !deleting)
+    throw new Error("找不到 agy 原生会话数据库，可使用删除清理网页记录");
+  if (database) verifyNativeConversation(directory, database, nativeId);
+  const deleteSummary =
+    deleting &&
+    Boolean(database || nativePath(directory, "conversation_summaries.db"));
   const annotation = "annotations/" + nativeId + ".pbtxt";
   const moves = [];
   const files = [];
   if (method === "thread/name/set") {
-    if (!live && !archive) throw new Error("找不到 agy 原生会话数据库");
     await mkdir(join(directory, "annotations"), {
       recursive: true,
       mode: 0o700,
@@ -117,16 +122,22 @@ async function nativePlan(directory, nativeId, method, title) {
       after: annotationTitle(before ?? Buffer.alloc(0), title),
     });
   } else if (method === "thread/archive") {
-    if (live) {
-      await mkdir(join(directory, parkedDir), { recursive: true, mode: 0o700 });
-      nativePath(directory, parkedDir, "directory");
-      moves.push({ from: db, to: parked, kind: "file" });
-    }
+    if (archive) return null;
+    await mkdir(join(directory, parkedDir), { recursive: true, mode: 0o700 });
+    nativePath(directory, parkedDir, "directory");
+    moves.push({ from: db, to: parked, kind: "file" });
   } else if (method === "thread/unarchive") {
-    if (archive) moves.push({ from: parked, to: db, kind: "file" });
+    if (live) return null;
+    moves.push({ from: parked, to: db, kind: "file" });
   } else {
+    const orphanedSidecars = [db, parked]
+      .filter((path) => path !== database)
+      .flatMap((path) =>
+        ["-wal", "-shm", "-journal"].map((suffix) => [path + suffix]),
+      );
     for (const [path, kind = "file"] of [
-      [live ? db : parked],
+      ...(database ? [[database]] : []),
+      ...orphanedSidecars,
       [annotation],
       ["chapter_titles/" + nativeId + ".pb"],
       ["voice_chats/" + nativeId + ".json"],
@@ -148,12 +159,22 @@ async function nativePlan(directory, nativeId, method, title) {
         : withoutCliSummary(before, path, nativeId);
       if (!before.equals(after)) files.push({ path, before, after });
     }
+    if (!deleteSummary && !moves.length && !files.length) return null;
   }
   return {
     files,
     moves,
-    database: live ? db : parked,
-    deleteSummary: method === "thread/delete",
+    database,
+    deleteSummary,
+    visibility:
+      method === "thread/name/set"
+        ? undefined
+        : {
+            db,
+            parked,
+            live: method === "thread/unarchive",
+            archived: method === "thread/archive",
+          },
   };
 }
 
@@ -184,14 +205,12 @@ export function createAgyNativeHistoryActions({
         assertHistoryIdle(method, expected, fresh, occupancy(current.id));
         if (expected.nativeId !== current.nativeId)
           throw new Error("agy 原生会话已切换");
+        if (field === "archived" && Boolean(expected.archived) !== value)
+          expected.updatedAt = nowSeconds();
         expected[field] = value;
-        if (field === "archived") expected.updatedAt = nowSeconds();
         if (key) expected.nativeHistoryOperation = key;
       });
-    const agent = sessions.agentInfo();
-    if (current.nativeId && agent?.name === realAgent) {
-      if (agent.version !== "1.5.18")
-        throw new Error("当前 agy 版本的原生历史写入尚未验证");
+    if (current.nativeId) {
       if (
         Object.values(data.sessions).some(
           ({ id, nativeId, deleted }) =>
@@ -207,7 +226,8 @@ export function createAgyNativeHistoryActions({
           method,
           value,
         );
-        await transactNativeHistory(directory, current, plan, save);
+        if (plan) await transactNativeHistory(directory, current, plan, save);
+        else await save();
       } finally {
         await lock.close();
       }
@@ -232,8 +252,7 @@ export function createAgyNativeHistoryActions({
       }
     },
     async recover() {
-      if (sessions.agentInfo()?.name === realAgent)
-        await recoverNativeHistory(directory, (await store.read()).sessions);
+      await recoverNativeHistory(directory, (await store.read()).sessions);
     },
   };
 }

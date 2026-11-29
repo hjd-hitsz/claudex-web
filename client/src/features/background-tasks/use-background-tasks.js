@@ -8,6 +8,7 @@ const empty = {
   completed: [],
   stopping: null,
   readError: "",
+  stale: false,
   stopError: null,
 };
 
@@ -35,12 +36,19 @@ export function useBackgroundTasks(threadId, enabled) {
           tasks,
           completed = [],
           checks = [],
+          error,
+          status,
         } = await rpc("thread/backgroundTasks/list", { threadId });
         if (!current()) return;
-        update(({ stopError }) => ({
-          tasks,
+        update(({ stopError, tasks: previous }) => ({
+          tasks: status === "failed" ? previous : tasks,
+          stale: status === "failed" && previous.length > 0,
           completed,
-          readError: "",
+          readError: error
+            ? status === "failed" && previous.length
+              ? error + "。当前显示上次读取的任务。"
+              : error
+            : "",
           stopError: tasks.some((task) => task.id === stopError?.id)
             ? stopError
             : null,
@@ -68,7 +76,11 @@ export function useBackgroundTasks(threadId, enabled) {
             }
         }
       } catch (failure) {
-        if (current()) update(() => ({ readError: failure.message }));
+        if (current())
+          update(({ tasks }) => ({
+            readError: failure.message,
+            stale: tasks.length > 0,
+          }));
       }
     },
     scope,
@@ -93,6 +105,7 @@ export function useBackgroundTasks(threadId, enabled) {
     completed: state.completed,
     stopping: state.stopping,
     error: state.stopError?.message || state.readError,
+    stale: state.stale,
     stop,
   };
 }

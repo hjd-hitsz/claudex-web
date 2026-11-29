@@ -66,7 +66,7 @@ export function agyBackgroundMethods({
         task.target === "codex" &&
         task.executor?.threadId,
     );
-    if (!delegates.length) return { entries: [], unavailable: false };
+    if (!delegates.length) return { entries: [], status: "empty" };
     const runtime = runtimeIdentity(
       validateBackend({ id: "codex", type: "codex" }, config),
     );
@@ -89,25 +89,33 @@ export function agyBackgroundMethods({
           .map((job) => ({ job, executor }));
       }),
     );
+    const entries = results.flatMap((result) =>
+      result.status === "fulfilled" ? result.value : [],
+    );
+    const failed =
+      results.filter(({ status }) => status === "rejected").length +
+      delegates.filter(({ executor }) => executor.runtimeId !== runtime).length;
+    const status = failed
+      ? entries.length
+        ? "partial"
+        : "failed"
+      : entries.length
+        ? "ready"
+        : "empty";
     return {
-      entries: results.flatMap((result) =>
-        result.status === "fulfilled" ? result.value : [],
-      ),
-      unavailable: results.some(
-        (result) =>
-          result.status === "rejected" &&
-          !["ENOENT", "ECONNREFUSED"].includes(result.reason?.code),
-      ),
+      entries,
+      status,
+      ...(failed && {
+        error: `无法读取 ${failed} 个委派执行端的后台终端，请检查连接后重试`,
+      }),
     };
   }
 
   async function owned({ threadId, taskId }) {
-    const { entries, unavailable } = await locate(threadId);
+    const { entries, error } = await locate(threadId);
     const entry = entries.find(({ job }) => job.id === taskId);
     if (entry) return entry;
-    throw new Error(
-      unavailable ? "暂时无法读取后台终端" : "该对话中没有此后台终端",
-    );
+    throw new Error(error || "该对话中没有此后台终端");
   }
   const running = ({ job }) => job.status === "running";
   async function stop({ job, executor }) {
@@ -120,9 +128,18 @@ export function agyBackgroundMethods({
     [
       "thread/backgroundTasks/list",
       async ({ threadId }) => {
-        const { entries } = await locate(threadId);
+        const { entries, error } = await locate(threadId);
+        const tasks = entries.filter(running).map(({ job }) => summary(job));
         return {
-          tasks: entries.filter(running).map(({ job }) => summary(job)),
+          tasks,
+          status: error
+            ? tasks.length
+              ? "partial"
+              : "failed"
+            : tasks.length
+              ? "ready"
+              : "empty",
+          ...(error && { error }),
         };
       },
     ],
@@ -146,25 +163,29 @@ export function agyBackgroundMethods({
     [
       "thread/backgroundTerminals/list",
       async (params) => {
-        const { entries } = await locate(params.threadId);
-        return agyPage(
-          entries.filter(running).map(({ job }) => ({
-            processId: job.id,
-            command: job.command,
-            cwd: job.cwd,
-          })),
-          params,
-        );
+        const { entries, status, error } = await locate(params.threadId);
+        return {
+          ...agyPage(
+            entries.filter(running).map(({ job }) => ({
+              processId: job.id,
+              command: job.command,
+              cwd: job.cwd,
+            })),
+            params,
+          ),
+          status,
+          ...(error && { error }),
+        };
       },
     ],
     [
       "thread/backgroundTerminals/clean",
       async ({ threadId }) => {
-        const { entries, unavailable } = await locate(threadId);
+        const { entries, error } = await locate(threadId);
         const results = await Promise.allSettled(
           entries.filter(running).map(stop),
         );
-        if (unavailable || results.some(({ status }) => status === "rejected"))
+        if (error || results.some(({ status }) => status === "rejected"))
           throw new Error("部分后台终端暂时无法停止，请刷新后重试");
         return {};
       },

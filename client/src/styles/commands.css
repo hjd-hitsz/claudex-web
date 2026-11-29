@@ -91,6 +91,11 @@
   margin-left: 0.55rem;
   white-space: nowrap;
 }
+.compaction-role-note {
+  margin-top: 0.2rem;
+  color: var(--muted);
+  font-size: 0.85em;
+}
 .compaction-status .secondary {
   flex: none;
   align-self: center;

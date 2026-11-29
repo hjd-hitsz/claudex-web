@@ -47,13 +47,13 @@ test("the new-chat catalogue waits for a command update after session/new", asyn
           methods.push("available_commands_update");
           ready.resolve();
         });
-        return { sessionId: "fixture" };
+        return { sessionId: "fixture", configOptions: [] };
       }
     },
   };
   await readAcpCatalogue(
     client,
-    async () => {},
+    async () => ({ agentCapabilities: { sessionCapabilities: { close: {} } } }),
     "/project",
     async () => "",
     () => waitForAcpCommands(ready.promise),
@@ -85,7 +85,7 @@ test("agy sends actual attachment bytes and explicit project skill content in AC
     writeFile(textPath, body),
     writeFile(binaryPath, Uint8Array.of(0, 42, 255)),
   ]);
-  assert.deepEqual(await projectSkills(cwd), [
+  assert.deepEqual((await projectSkills(cwd)).skills, [
     {
       name: "project-proof",
       description: "项目验收",

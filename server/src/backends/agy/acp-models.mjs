@@ -66,44 +66,77 @@ export function updateAcpConfiguration(entry, response) {
   });
 }
 export async function applyAcpSelection(entry, input, session) {
-  const { mode, modelOptionId, models: choices } = entry.config;
+  const previous = entry.config;
+  const { mode, modelOptionId, models: choices } = previous;
+  const setOption = async (configId, value) =>
+    updateAcpConfiguration(
+      entry,
+      await entry.client.call("session/set_config_option", {
+        sessionId: entry.nativeId,
+        configId,
+        value,
+      }),
+    );
   const modeValue = mode?.options?.some(({ value }) => value === "accept-edits")
     ? "accept-edits"
     : mode?.currentValue === "plan"
       ? "default"
       : undefined;
-  if (!input.preserveMode && modeValue && mode.currentValue !== modeValue)
-    updateAcpConfiguration(
-      entry,
-      await entry.client.call("session/set_config_option", {
-        sessionId: entry.nativeId,
-        configId: mode.id,
-        value: modeValue,
-      }),
-    );
   const model = input.model || session.model;
-  if (model && model !== entry.config.model) {
-    if (!modelOptionId || !choices.some((choice) => choice.model === model))
-      throw new Error("所选 agy 模型已不可用");
-    updateAcpConfiguration(
-      entry,
-      await entry.client.call("session/set_config_option", {
-        sessionId: entry.nativeId,
-        configId: modelOptionId,
-        value: model,
-      }),
-    );
-  }
-  const { effortOptionId, effort } = entry.config;
   const selectedEffort =
     input.effort || (model === session.model ? session.effort : "");
-  if (selectedEffort && effortOptionId && effort !== selectedEffort)
-    updateAcpConfiguration(
-      entry,
-      await entry.client.call("session/set_config_option", {
-        sessionId: entry.nativeId,
-        configId: effortOptionId,
-        value: selectedEffort,
-      }),
-    );
+  let modelAttempted = false;
+  let effortAttempted = false;
+  try {
+    if (model && model !== previous.model) {
+      if (!modelOptionId || !choices?.some((choice) => choice.model === model))
+        throw new Error("所选 agy 模型已不可用");
+      modelAttempted = true;
+      await setOption(modelOptionId, model);
+      if (entry.config.model !== model)
+        throw new Error(
+          `Antigravity 未应用所选模型「${model}」，请刷新模型目录后重试`,
+        );
+    }
+    const { effortOptionId, effort } = entry.config;
+    if (selectedEffort && effort !== selectedEffort) {
+      if (effortOptionId) {
+        effortAttempted = true;
+        await setOption(effortOptionId, selectedEffort);
+      }
+      if (entry.config.effort !== selectedEffort)
+        throw new Error(
+          `Antigravity 未应用推理档位「${selectedEffort}」，请重新选择档位后发送`,
+        );
+    }
+    if (!input.preserveMode && modeValue && mode.currentValue !== modeValue)
+      await setOption(mode.id, modeValue);
+  } catch (error) {
+    try {
+      if (modelAttempted) {
+        await setOption(modelOptionId, previous.model);
+        if (entry.config.model !== previous.model)
+          throw new Error("原模型回读不一致");
+      }
+      if (
+        previous.effort &&
+        (effortAttempted ||
+          (modelAttempted && entry.config.effort !== previous.effort))
+      ) {
+        await setOption(
+          entry.config.effortOptionId ?? previous.effortOptionId,
+          previous.effort,
+        );
+        if (entry.config.effort !== previous.effort)
+          throw new Error("原档位回读不一致");
+      }
+    } catch (rollback) {
+      entry.client.close?.();
+      throw new AggregateError(
+        [error, rollback],
+        error.message + "。恢复原设置失败：" + rollback.message,
+      );
+    }
+    throw error;
+  }
 }

@@ -133,13 +133,16 @@ function TerminalsDialog({ modal }) {
     modal.thread.id,
   );
   const action = useAction();
+  const { rows, error } = resource.data || {};
   return (
     <>
-      <ResourceState resource={resource} />
-      {resource.data && (
+      <ResourceState
+        resource={{ ...resource, error: resource.error || error }}
+      />
+      {rows && (
         <>
-          {!resource.data.length && <p>当前对话没有后台终端。</p>}
-          {resource.data.map((terminal) => (
+          {!rows.length && !error && <p>当前对话没有后台终端。</p>}
+          {rows.map((terminal) => (
             <div className="command-record" key={terminal.processId}>
               <strong>{terminal.command}</strong>
               <small>
@@ -160,7 +163,7 @@ function TerminalsDialog({ modal }) {
             </button>
             <button
               className="danger-button"
-              disabled={action.busy || !resource.data.length}
+              disabled={action.busy || !rows.length}
               onClick={() =>
                 action.run(async () => {
                   await store.rpc("thread/backgroundTerminals/clean", {

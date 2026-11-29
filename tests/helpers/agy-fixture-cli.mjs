@@ -2,7 +2,8 @@ import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 
 if (process.argv.includes("--version")) {
   console.log("1.5.17");
@@ -67,6 +68,51 @@ function ask(sessionId, params) {
 
 const compactor = process.argv.includes("--agent=claudex-compactor");
 
+async function createNativeEvidence(sessionId) {
+  const profile = process.env.AGY_FIXTURE_PROFILE;
+  if (!profile) return;
+  await mkdir(join(profile, "conversations"), { recursive: true });
+  const history = new DatabaseSync(
+    join(profile, "conversations", sessionId + ".db"),
+  );
+  try {
+    history.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE trajectory_meta (trajectory_id TEXT PRIMARY KEY, cascade_id TEXT);
+      CREATE TABLE steps (
+        idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER,
+        step_format INTEGER, metadata BLOB, step_payload BLOB
+      );
+    `);
+    history
+      .prepare("INSERT INTO trajectory_meta VALUES ('fixture', ?)")
+      .run(sessionId);
+  } finally {
+    history.close();
+  }
+  const db = new DatabaseSync(join(profile, "conversation_summaries.db"));
+  try {
+    db.exec(`
+      PRAGMA busy_timeout = 1500;
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS conversation_summaries (
+        conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', preview TEXT,
+        step_count INTEGER, last_modified_time DATETIME, workspace_uris TEXT,
+        status TEXT NOT NULL DEFAULT '', source TEXT, project_id TEXT, agent_name TEXT,
+        parent_conversation_id TEXT, nesting_depth INTEGER, battle_id TEXT,
+        winning_conversation_id TEXT, not_fully_idle NUMERIC DEFAULT FALSE, killed NUMERIC,
+        last_user_input_time DATETIME, last_user_input_step_index INTEGER, app_data_dir TEXT,
+        raw_summary BLOB, group_id TEXT
+      );
+    `);
+    db.prepare(
+      "INSERT INTO conversation_summaries (conversation_id, agent_name, app_data_dir) VALUES (?, ?, 'antigravity-cli')",
+    ).run(sessionId, compactor ? "claudex-compactor" : "claudex-secretary");
+  } finally {
+    db.close();
+  }
+}
+
 async function handle({ method, params: p }) {
   if (method === "initialize")
     return {
@@ -81,10 +127,12 @@ async function handle({ method, params: p }) {
   if (["session/new", "session/resume", "session/load"].includes(method)) {
     const sessionId = p.sessionId || randomUUID();
     if (
+      method !== "session/load" &&
       !compactor &&
       !p._meta?.antigravity?.systemPrompt?.append.includes("秘书")
     )
       throw new Error("秘书提示词缺失");
+    if (method === "session/new") await createNativeEvidence(sessionId);
     const history = join(p.cwd, sessionId + ".json");
     const items = await readFile(history, "utf8")
       .then(JSON.parse)

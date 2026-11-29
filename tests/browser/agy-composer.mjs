@@ -22,7 +22,6 @@ const agy =
   process.env.AGY_EXECUTABLE ||
   execFileSync("which", ["agy"], { encoding: "utf8" }).trim();
 const version = execFileSync(agy, ["--version"], { encoding: "utf8" }).trim();
-assert.equal(version, "1.5.18");
 const output = resolve(process.env.AGY_COMPOSER_OUTPUT || ".cache/t6a/browser");
 const root = await mkdtemp(join(tmpdir(), "claudex-agy-composer-"));
 const home = join(root, "home");

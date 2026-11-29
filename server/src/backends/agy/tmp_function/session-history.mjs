@@ -58,6 +58,7 @@ export function agyHistoryRecords(turns) {
               status: item.status,
               arguments: summarize(item.arguments),
               result: archived ? summarize(result, 256) : result,
+              resultStatus: item.resultStatus,
               ...(archived && { archivedCallId: item.id }),
             },
           ];

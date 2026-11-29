@@ -10,7 +10,12 @@ import { join } from "node:path";
 import { readPromptSections, renderPrompt } from "../../../prompts.mjs";
 import { acpContent } from "../acp-events.mjs";
 import { applyAcpSelection, updateAcpConfiguration } from "../acp-models.mjs";
+import {
+  acpCapabilities,
+  requireAcpCapabilities,
+} from "../acp-capabilities.mjs";
 import { visibleAgyItems, visibleAcpMessage } from "../acp-messages.mjs";
+import { reportUnknownAgyRole } from "../native-agent.mjs";
 import { writePrivateFile } from "../../../private-file.mjs";
 import { agyTokenUsage, countAgyCompactions } from "../context-usage.mjs";
 import { nowSeconds } from "../session-store.mjs";
@@ -174,8 +179,11 @@ async function summarize(
   }
 }
 
-async function createNative(session, signal, launch, readRole) {
-  const client = await launch(undefined, undefined, signal);
+async function createNative(session, signal, launch, readRole, readAgent) {
+  const client = await launch(undefined, undefined, signal, [
+    "appendSystemPrompt",
+    "close",
+  ]);
   try {
     const role = await readRole();
     const response = await client.call("session/new", {
@@ -185,7 +193,11 @@ async function createNative(session, signal, launch, readRole) {
     });
     if (!response.sessionId) throw new Error("agy 未创建续接会话");
     await client.call("session/close", { sessionId: response.sessionId });
-    return response.sessionId;
+    const roleEvidence = await readAgent(response.sessionId);
+    reportUnknownAgyRole(roleEvidence, response.sessionId);
+    if (roleEvidence.status === "mismatch")
+      throw new Error("整理续接会话未加载 Antigravity 秘书角色");
+    return { id: response.sessionId, roleEvidence };
   } finally {
     client.close();
   }
@@ -199,10 +211,11 @@ export function createAgySessionCompaction({
   initialize,
   launchDir,
   readRole,
+  readAgent,
   discard,
   emit,
 }) {
-  async function launch(agent, onUpdate, signal) {
+  async function launch(agent, onUpdate, signal, required = []) {
     const client = spawn(
       onUpdate,
       () => {
@@ -212,7 +225,10 @@ export function createAgySessionCompaction({
       agent,
     );
     try {
-      await initialize(client);
+      requireAcpCapabilities(
+        acpCapabilities(await initialize(client)),
+        ...required,
+      );
       signal.throwIfAborted();
       return client;
     } catch (error) {
@@ -262,7 +278,13 @@ export function createAgySessionCompaction({
         });
         controller.signal.throwIfAborted();
         candidate = {
-          id: await createNative(session, controller.signal, launch, readRole),
+          ...(await createNative(
+            session,
+            controller.signal,
+            launch,
+            readRole,
+            readAgent,
+          )),
           checkpoint: {
             summary,
             throughTurnId: session.turns.at(-1)?.id,
@@ -292,6 +314,8 @@ export function createAgySessionCompaction({
           saved.contextCheckpoint = candidate.checkpoint;
           delete saved.nativeContextPending;
           activity.compactionApplied = true;
+          if (candidate.roleEvidence.status === "unknown")
+            activity.compactionRoleWarning = candidate.roleEvidence.error;
         }
         tracking.finish();
         turn.tokenUsage = agyTokenUsage(activity);

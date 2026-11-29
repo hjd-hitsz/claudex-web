@@ -20,6 +20,9 @@ export const ModelSelect = React.memo(function ModelSelect() {
   const models = useStoreSelector((state) => state.models);
   const modelId = useStoreSelector((state) => state.model);
   const backendId = useStoreSelector((state) => state.backendId);
+  const catalogue = useStoreSelector((state) =>
+    state.backendId === "agy" ? state.agyCatalogueStatus : undefined,
+  );
   const providerId = useStoreSelector((state) => state.providerId);
   const active = useStoreSelector((state) =>
     Boolean(state.active[state.current?.id]),
@@ -61,15 +64,19 @@ export const ModelSelect = React.memo(function ModelSelect() {
       : "暂无可选模型";
   const catalogueAvailable =
     choices.length > 0 || hidden || backendId === "agy";
-  const label = current
-    ? selectedLabel
-    : catalogueAvailable
-      ? unavailable
-      : selectedLabel || "请选择模型";
+  const label =
+    catalogue?.status === "failed"
+      ? "模型目录读取失败"
+      : current
+        ? selectedLabel
+        : catalogueAvailable
+          ? unavailable
+          : selectedLabel || "请选择模型";
   return (
-    <label className="select-control model-select">
+    <label className="select-control model-select" title={catalogue?.error}>
       <span className="model-select-value" aria-hidden="true">
         {label}
+        {catalogue?.status === "stale" ? " · 目录待更新" : ""}
       </span>
       <select
         aria-label="模型"

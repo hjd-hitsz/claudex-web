@@ -22,6 +22,11 @@ export function SkillsDialog() {
     [q, query] = useState("");
   const skills = matchingSkills(projectSkillChoices(s), q);
   const agy = s.backendId === "agy";
+  const error =
+    agy &&
+    s.skillsContext?.cwd === s.cwd &&
+    s.skillsContext?.threadId === s.current?.id &&
+    s.skillsError;
   useEffect(() => {
     loadSkills().catch(report);
   }, [s.cwd]);
@@ -37,6 +42,12 @@ export function SkillsDialog() {
         />
       </label>
       <div className="catalog-list">
+        {error && (
+          <p className="inline-error" role="alert">
+            {error}
+            {s.skillsStale ? "。当前显示上次读取的技能。" : ""}
+          </p>
+        )}
         {skills.map((skill) => (
           <button
             className="catalog-card"
@@ -70,7 +81,7 @@ export function SkillsDialog() {
             <Plus size={16} />
           </button>
         ))}
-        {!skills.length && (
+        {!skills.length && !error && (
           <Empty
             icon={Sparkles}
             title={

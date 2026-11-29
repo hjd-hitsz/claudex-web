@@ -17,10 +17,9 @@ export function createAgyTurns({
   prepareSession,
   commands,
   toolResults,
-  agentInfo,
   idle,
 }) {
-  async function prompt(session, record, input, blocks) {
+  async function prompt(session, record, input, blocks, accepted) {
     if (active.has(session.id)) throw new Error("agy 会话已有正在执行的轮次");
     const turn = {
       id: record.id,
@@ -57,7 +56,7 @@ export function createAgyTurns({
           `当前 Antigravity 会话未提供 /${input.nativeCommand}，请重新选择命令`,
         );
       await applyAcpSelection(entry, input, session);
-      activity.compaction.prepare(entry.nativeId, agentInfo());
+      activity.compaction.prepare(entry.nativeId);
       const {
         promptBlocks,
         contextPending,
@@ -89,6 +88,7 @@ export function createAgyTurns({
         turn.status = "interrupted";
         return { turn };
       }
+      accepted?.resolve();
       notify("turn/started", { turn });
       for (const item of turn.items) {
         activity.announced.add(item.id);
@@ -142,6 +142,10 @@ export function createAgyTurns({
         };
       if (record.noticeId) await execution.finishNotice(record.noticeId, turn);
     } catch (error) {
+      if (accepted && !activity.entry) {
+        ignored = true;
+        accepted.reject(error);
+      }
       flushAcpMessage(activity, notify);
       turn.status = activity.cancelled ? "interrupted" : "failed";
       if (!activity.cancelled) turn.error = { message: error.message };
@@ -149,7 +153,22 @@ export function createAgyTurns({
       activity.submitted = false;
       try {
         if (!ignored) {
-          if (activity.entry) toolResults?.([turn], [activity.entry.nativeId]);
+          if (activity.entry) {
+            try {
+              toolResults?.([turn], [activity.entry.nativeId]);
+            } catch (error) {
+              for (const item of turn.items)
+                if (
+                  item.type === "mcpToolCall" &&
+                  item.status === "completed" &&
+                  !item.result
+                )
+                  item.resultStatus = {
+                    status: "failed",
+                    error: "工具结果读取失败：" + error.message,
+                  };
+            }
+          }
           turn.completedAt = nowSeconds();
           const compaction = activity.compaction.finish();
           const tokenUsage = (turn.tokenUsage = agyTokenUsage(activity));
@@ -169,7 +188,7 @@ export function createAgyTurns({
               return countAgyCompactions(s.turns);
           });
           for (const item of turn.items)
-            if (!activity.announced.has(item.id))
+            if (!activity.announced.has(item.id) || item.resultStatus)
               notify("item/completed", { turnId: turn.id, item });
           if (!session.name && activity.title)
             notify("thread/name/updated", { threadName: activity.title });

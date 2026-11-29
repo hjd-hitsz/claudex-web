@@ -125,17 +125,19 @@ export function absolutePath(path, cwd) {
 
 export async function commandPages(method, params, isCurrent = () => true) {
   const rows = [];
+  let error;
   let cursor;
   do {
     const page = await store.rpc(method, {
       ...params,
       ...(cursor ? { cursor } : {}),
     });
-    if (!isCurrent()) return [];
+    if (!isCurrent()) return { rows: [] };
     rows.push(...page.data);
+    error ||= page.error;
     cursor = page.nextCursor;
   } while (cursor);
-  return rows;
+  return { rows, error };
 }
 
 const initPrompt = composerPrompt("initProject");

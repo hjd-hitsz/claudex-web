@@ -29,7 +29,7 @@ const fixture = fileURLToPath(
 );
 await writeFile(
   join(bin, "agy"),
-  `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`,
+  `#!/bin/sh\nexport AGY_FIXTURE_PROFILE="$HOME/.gemini/antigravity-cli"\nexec "${process.execPath}" "${fixture}" "$@"\n`,
   { mode: 0o700 },
 );
 await writeFile(join(bin, "systemctl"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
@@ -38,8 +38,11 @@ await writeFile(
   "# Antigravity 文件预览\n\n来自隔离工作区的 Markdown 正文。\n",
 );
 const oldPath = process.env.PATH;
+const previousHome = process.env.HOME;
 const previousRuntime = process.env.XDG_RUNTIME_DIR;
 process.env.PATH = bin + ":" + oldPath;
+process.env.HOME = join(root, "home");
+await mkdir(process.env.HOME);
 process.env.XDG_RUNTIME_DIR = root;
 const config = {
   ...readConfig({
@@ -264,6 +267,8 @@ try {
     peer?.close();
     await app.close();
     process.env.PATH = oldPath;
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
     if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
     else process.env.XDG_RUNTIME_DIR = previousRuntime;
     await rm(root, { recursive: true, force: true });

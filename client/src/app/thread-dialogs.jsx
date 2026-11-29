@@ -142,8 +142,8 @@ export function SearchDialog() {
     </>
   );
 }
-export function RenameDialog({ thread }) {
-  const [name, update] = useState(titleOf(thread));
+export function RenameDialog({ thread, suggestedName, initialError }) {
+  const [name, update] = useState(suggestedName ?? titleOf(thread));
   return (
     <form
       onSubmit={(e) => {
@@ -153,6 +153,11 @@ export function RenameDialog({ thread }) {
           .catch(report);
       }}
     >
+      {initialError && (
+        <div className="inline-error" role="alert">
+          {initialError}
+        </div>
+      )}
       <label className="field-label">
         对话名称
         <input

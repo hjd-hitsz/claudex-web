@@ -16,12 +16,7 @@ export const archivedToolOutput = {
   },
 };
 
-export async function readArchivedToolOutput(
-  store,
-  threadId,
-  input,
-  agentInfo,
-) {
+export async function readArchivedToolOutput(store, threadId, input) {
   const { callId, offset, ...extra } = input ?? {};
   if (
     typeof callId !== "string" ||
@@ -46,14 +41,16 @@ export async function readArchivedToolOutput(
     nativeIds.push(current.nativeId, current.previousNativeId);
     current = data.sessions[current.source?.threadId];
   }
-  const native = findAgyToolResults([callId], nativeIds, agentInfo).get(callId);
-  const output = native?.text ?? item.result ?? item.error;
-  if (output == null) throw new Error("该工具没有可读取的输出");
+  const native = findAgyToolResults([callId], nativeIds).get(callId);
+  const available = native.status === "available";
+  if (item.resultArchive && !available) throw new Error(native.error);
+  const output = native.text ?? item.result ?? item.error;
+  if (output == null) throw new Error(native.error);
   return evidencePage(
     {
       callId,
       tool: native?.tool || item.nativeTool || item.tool,
-      source: native ? "native" : "saved",
+      source: available ? "native" : "saved",
       output,
     },
     offset,

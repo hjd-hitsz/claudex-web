@@ -34,9 +34,11 @@ async function projectRoots(cwd) {
 async function readSkill(path) {
   const file = await present(stat(path), null);
   if (!file?.isFile()) return null;
-  const text = await present(readFile(path, "utf8"), "");
+  const text = await present(readFile(path, "utf8"), undefined);
+  if (text === undefined) return null;
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
-  if (!frontmatter || !text.slice(frontmatter[0].length).trim()) return null;
+  if (!frontmatter || !text.slice(frontmatter[0].length).trim())
+    throw new Error("技能缺少有效的头部或正文", { cause: path });
   const [, header] = frontmatter;
   const field = (key) =>
     new RegExp("^" + key + ":[ \\t]*(.*)$", "m")
@@ -44,7 +46,7 @@ async function readSkill(path) {
       .trim()
       .replace(/^(["'])(.*)\1$/, "$2");
   const name = field("name");
-  if (!name) return null;
+  if (!name) throw new Error("技能缺少 name 字段", { cause: path });
   const description = field("description");
   return { name, path, description, text };
 }
@@ -54,16 +56,28 @@ export async function projectSkills(cwd) {
     customizationFolders.map((name) => join(root, name, "skills")),
   );
   const skills = new Map();
+  const errors = [];
   for (const folder of folders) {
-    const entries = await present(readdir(folder, { withFileTypes: true }), []);
+    const entries = await present(
+      readdir(folder, { withFileTypes: true }),
+      [],
+    ).catch((error) => {
+      errors.push(`无法读取技能目录 ${folder}（${error.code ?? error.name}）`);
+      return [];
+    });
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const skill = await readSkill(join(folder, entry.name, "SKILL.md"));
-      if (skill && !skills.has(skill.name.toLowerCase()))
-        skills.set(skill.name.toLowerCase(), skill);
+      const path = join(folder, entry.name, "SKILL.md");
+      try {
+        const skill = await readSkill(path);
+        if (skill && !skills.has(skill.name.toLowerCase()))
+          skills.set(skill.name.toLowerCase(), skill);
+      } catch (error) {
+        errors.push(`无法读取技能 ${path}（${error.code ?? error.message}）`);
+      }
     }
   }
-  return [...skills.values()];
+  return { skills: [...skills.values()], errors };
 }
 
 export async function selectedSkill(input, cwd) {

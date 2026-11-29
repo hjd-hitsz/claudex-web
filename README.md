@@ -100,6 +100,8 @@ DeepSeek 和 OpenCode Go 等预置供应商直接填写 API Key。可在各供�
 
 安装官方 Antigravity CLI 后，在「设置 → 后端 → Antigravity」启用并选择显示的原生模型。顶部文件夹左侧的后端图标用于切换到 Antigravity。在「设置 → 委派」可以配置 Codex 和 Claude Code 接收委派，并为各发起端选择秘书提示词。Codex 和 Claude Code 默认使用原生助手，在输入区开启「委派模式」后由秘书直接答复或按需派单。[配置说明](docs/deployment.md#antigravity-与委派)
 
+网页按 ACP 实际提供的能力和原生历史的存储格式启用对应操作。发送、整理和历史操作遇到能力或格式问题时，会在当前操作中显示原因。
+
 ## 命令行用法
 
 - 用 `claudex-web --help` 查看命令。

@@ -267,6 +267,10 @@
     margin: 0.230769rem 0.923077rem;
     font-size: 0.846154rem;
   }
+  .conversation-layout:has(.context-tools)
+    :is(.compaction-status, .conversation-footer > .error-banner) {
+    margin-inline-end: calc(var(--navigation-space, 36px) + 0.307692rem);
+  }
   .terminal-panel {
     --terminal-height-default: 16.923077rem;
   }

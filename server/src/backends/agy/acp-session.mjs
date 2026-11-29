@@ -5,6 +5,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writePrivateFile } from "../../private-file.mjs";
 import { createAcpClient } from "./acp-client.mjs";
+import {
+  acpCapabilities,
+  requireAcpCapabilities,
+} from "./acp-capabilities.mjs";
 import { createAgyTurns } from "./acp-turns.mjs";
 import {
   acpCommands,
@@ -19,7 +23,11 @@ import {
 } from "./model-catalogue.mjs";
 import { resolveSourcePrompt } from "../delegation/settings.mjs";
 import { nowSeconds } from "./session-store.mjs";
-import { savedAgyAgent, secretaryName } from "./native-agent.mjs";
+import {
+  reportUnknownAgyRole,
+  savedAgyAgent,
+  secretaryName,
+} from "./native-agent.mjs";
 import { restoreAgyToolResults } from "./tmp_function/history-tool-results.mjs";
 import {
   installAgyCompactor,
@@ -48,8 +56,11 @@ export function createAcpSessions({
   const compactions = createAgyCompactions(readCheckpoint);
   const catalogue = createAgyModelCatalogue({
     read: readCatalogue,
-    publish: ({ models, model, effort }) =>
-      emit({ method: "lan/agy/models", params: { models, model, effort } }),
+    publish: ({ models, model, effort, catalogue }) =>
+      emit({
+        method: "lan/agy/models",
+        params: { models, model, effort, catalogue },
+      }),
   });
   let catalogueClient;
   let path;
@@ -74,18 +85,9 @@ export function createAcpSessions({
       clientInfo: { name: "Claudex Web", version: "1" },
       clientCapabilities: { session: { compaction: {} } },
     });
-    if (
-      result.protocolVersion !== 1 ||
-      !result.agentCapabilities?.loadSession ||
-      !capable(result, "resume") ||
-      !capable(result, "close") ||
-      !(
-        result.agentCapabilities?._meta?.antigravity ||
-        result._meta?.antigravity
-      )?.systemPrompt?.append
-    )
+    if (result?.protocolVersion !== 1)
       throw new Error(
-        "当前 agy ACP 版本缺少秘书会话所需的加载、续接或系统指令接口",
+        `Antigravity ACP 协议不匹配（Claudex：1，Antigravity：${result?.protocolVersion ?? "未报告"}）`,
       );
     return result;
   }
@@ -107,6 +109,7 @@ export function createAcpSessions({
       connectionError = "";
       catalogue.get().catch(() => {});
     } catch (error) {
+      startup = undefined;
       connectionError = error.message;
       throw error;
     } finally {
@@ -117,7 +120,7 @@ export function createAcpSessions({
   async function readCatalogue() {
     if (!startup) throw new Error(connectionError || "agy ACP 尚未就绪");
     const commandReady = Promise.withResolvers();
-    let commands = [];
+    let commands;
     const client = spawn((method, params) => {
       const available =
         method === "session/update" && acpCommands(params.update);
@@ -144,6 +147,10 @@ export function createAcpSessions({
   async function commands(entry) {
     if (entry?.commands !== undefined) return entry.commands;
     const fallback = await catalogue.get();
+    if (fallback.commands === undefined)
+      throw new Error(
+        fallback.catalogue.error || "Antigravity 未发布原生命令目录",
+      );
     return entry?.commands ?? fallback.commands;
   }
   function discard(id, entry) {
@@ -158,11 +165,6 @@ export function createAcpSessions({
     entry.idle = setTimeout(() => discard(id, entry), 300000);
     entry.idle.unref();
   }
-  const agent = (nativeId) =>
-    startup?.agentInfo?.name === "Antigravity ACP Server"
-      ? readAgent(nativeId)
-      : undefined;
-
   async function open(session, role) {
     const current = entries.get(session.id);
     if (current) {
@@ -228,11 +230,17 @@ export function createAcpSessions({
       },
     );
     entry.open = (async () => {
-      await initialize(entry.client);
+      const initialized = await initialize(entry.client);
+      entry.capabilities = acpCapabilities(initialized);
+      requireAcpCapabilities(
+        entry.capabilities,
+        "appendSystemPrompt",
+        ...(session.nativeId ? ["resume"] : []),
+      );
       entry.role = role ?? (await readRole());
       const options = {
         cwd: session.cwd,
-        ...(capable(startup, "additionalDirectories") && {
+        ...(capable(initialized, "additionalDirectories") && {
           additionalDirectories: [launchDir()],
         }),
         mcpServers: [
@@ -273,8 +281,11 @@ export function createAcpSessions({
   }
 
   async function prepareSession(session, role, activity) {
-    const saved = await agent(session.nativeId);
-    const repair = saved !== undefined && saved !== secretaryName;
+    const saved = session.nativeId && (await readAgent(session.nativeId));
+    reportUnknownAgyRole(saved, session.nativeId);
+    const repair = saved?.status === "mismatch";
+    if (!session.nativeId || repair)
+      requireAcpCapabilities(acpCapabilities(startup), "resume", "close");
     if (repair) {
       const previous = entries.get(session.id);
       if (previous) discard(session.id, previous);
@@ -294,8 +305,9 @@ export function createAcpSessions({
       }
       entry = await open({ ...session, nativeId: entry.nativeId }, role);
       clearTimeout(entry.idle);
-      const nativeAgent = await agent(entry.nativeId);
-      if (nativeAgent !== undefined && nativeAgent !== secretaryName) {
+      const nativeAgent = await readAgent(entry.nativeId);
+      reportUnknownAgyRole(nativeAgent, entry.nativeId);
+      if (nativeAgent.status === "mismatch") {
         discard(session.id, entry);
         throw new Error("Antigravity 未加载 Claudex 秘书角色，请重试当前消息");
       }
@@ -324,13 +336,12 @@ export function createAcpSessions({
     prepareSession,
     commands,
     toolResults,
-    agentInfo: () => startup.agentInfo,
     idle,
   });
-  function toolResults(turns, nativeIds) {
-    restoreAgyToolResults(turns, nativeIds, startup?.agentInfo);
+  function toolResults(turns, nativeIds, options) {
+    restoreAgyToolResults(turns, nativeIds, { ...options });
   }
-  async function replace(session, record, input, blocks) {
+  async function replace(session, record, input, blocks, accepted) {
     const id = session.id;
     pending.set(id, record.id);
     emit({ method: "lan/turnQueue/updated", params: { threadId: id } });
@@ -339,6 +350,7 @@ export function createAcpSessions({
       await active.get(id)?.done;
       const current = store.session(await store.read(), id);
       if (pending.get(id) !== record.id) {
+        if (accepted) throw new Error("待发送的 Antigravity 消息已取消");
         const turn = {
           ...record,
           status: "interrupted",
@@ -353,7 +365,7 @@ export function createAcpSessions({
         emit({ method: "turn/completed", params: { threadId: id, turn } });
         return { turn };
       }
-      return await prompt(current, record, input, blocks);
+      return await prompt(current, record, input, blocks, accepted);
     } finally {
       if (pending.get(id) === record.id) pending.delete(id);
     }
@@ -367,13 +379,14 @@ export function createAcpSessions({
         history.push(p.update);
     });
     try {
-      await initialize(client);
-      const role = await readRole();
+      requireAcpCapabilities(
+        acpCapabilities(await initialize(client)),
+        "loadSession",
+      );
       await client.call("session/load", {
         sessionId: session.nativeId,
         cwd: session.cwd,
         mcpServers: [],
-        _meta: { antigravity: { systemPrompt: { append: role } } },
       });
       return history;
     } finally {
@@ -389,7 +402,7 @@ export function createAcpSessions({
     if (!entry) return;
     try {
       await entry.open;
-      if (!entry.client.closed)
+      if (!entry.client.closed && entry.capabilities.close)
         await entry.client.call("session/close", { sessionId: entry.nativeId });
     } finally {
       discard(id, entry);
@@ -413,6 +426,7 @@ export function createAcpSessions({
     catalogue: catalogue.get,
     commands: (id) => commands(entries.get(id)),
     promptCapabilities: () => startup?.agentCapabilities?.promptCapabilities,
+    capabilities: () => acpCapabilities(startup),
     compactions: compactions.entries,
     compact: createAgySessionCompaction({
       store,
@@ -424,6 +438,7 @@ export function createAcpSessions({
       discard: discardSession,
       spawn,
       initialize,
+      readAgent,
     }),
     error: () => connectionError,
     busy: (id) => active.has(id) || pending.has(id) || rewriting.has(id),
@@ -433,7 +448,6 @@ export function createAcpSessions({
     },
     discard: discardSession,
     closeForHistory,
-    agentInfo: () => startup?.agentInfo,
     close() {
       for (const id of active.keys()) cancelActive(id);
       catalogue.close();

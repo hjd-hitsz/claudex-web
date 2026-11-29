@@ -2,6 +2,7 @@
 // session/unarchive 和 session/delete 返回 -32601 Method not found。
 // 探测证据：隔离会话的摘要索引与 CLI F4 删除使用 SQLite v3，摘要缓存为
 // jetbox protobuf 和 CLI JSON。标题由 annotations/<id>.pbtxt 加载。
+// 恢复 SQL 按位置绑定，须检查摘要索引的完整列序、列数和主键。
 // 切换条件：ACP 支持同一会话的标题、归档及永久删除后移除本模块，
 // 见 docs/future_plan.md「改名、归档、删除同步到原生历史」。
 import { DatabaseSync } from "node:sqlite";
@@ -31,7 +32,7 @@ const columns = [
   "raw_summary",
   "group_id",
 ];
-const unknown = () => new Error("agy 原生历史存储格式与已验证版本不匹配");
+const unknown = () => new Error("agy 原生历史存储格式不兼容");
 const get = (db, query, ...args) => db.prepare(query).get(...args);
 
 export function nativePath(directory, path, kind = "file") {
@@ -65,11 +66,11 @@ export function openHistoryIndex(directory) {
     nativePath(directory, "conversation_summaries.db" + suffix);
   const db = new DatabaseSync(path);
   try {
-    const info = db.prepare("PRAGMA table_info(conversation_summaries)").all();
+    const info = db.prepare("PRAGMA table_xinfo(conversation_summaries)").all();
     if (
-      get(db, "PRAGMA user_version").user_version !== 3 ||
       get(db, "PRAGMA journal_mode").journal_mode !== "wal" ||
       info.map(({ name }) => name).join() !== columns.join() ||
+      info.some(({ hidden }) => hidden) ||
       info
         .filter(({ pk }) => pk)
         .map(({ name }) => name)
@@ -95,21 +96,25 @@ export function verifyNativeConversation(directory, path, nativeId) {
     nativePath(directory, path + suffix);
   const db = new DatabaseSync(file);
   try {
-    // Exclusive locking also checks for a client that has the WAL open.
-    // SQLite checkpoints and closes any idle WAL before the file is moved.
+    // Keep SQLite's exclusive lock through checkpoint and connection close.
     db.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
     if (
-      get(db, "PRAGMA user_version").user_version !== 1 ||
       get(db, "PRAGMA journal_mode").journal_mode !== "wal" ||
       !get(db, "SELECT 1 FROM trajectory_meta WHERE cascade_id = ?", nativeId)
     )
       throw unknown();
     db.exec("ROLLBACK");
+    const checkpoint = get(db, "PRAGMA wal_checkpoint(TRUNCATE)");
+    if (checkpoint.busy || checkpoint.log !== checkpoint.checkpointed)
+      throw new Error(
+        "agy 原生会话 WAL 尚有未合并的数据，请关闭原生会话后重试",
+      );
   } catch (error) {
     if (error.errcode === 5 || error.errcode === 6)
       throw new Error("agy 原生会话数据库仍在使用，请关闭对应原生会话后重试", {
         cause: error,
       });
+    if (error.errcode === 1) throw unknown();
     throw error;
   } finally {
     db.close();
