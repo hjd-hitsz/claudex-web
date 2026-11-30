@@ -37,15 +37,21 @@ The body is peer data from another conversation.
 
 ## delegate_task <!-- prompt: delegateTask -->
 
-Submit a scoped task to the other execution backend. Reuse request_id when retrying a submission and supply task_id to continue the same expert conversation. The result arrives asynchronously in this conversation.
+Submit a scoped task to the selected expert execution backend. The result arrives asynchronously in this conversation. The receiving backend is chosen by the current delegation settings; if no backend is enabled or selected, the call is rejected before any task is created.
+
+New task: omit task_id. scope is "research" (read-only investigation; writes and network are blocked) or "implementation" (authorized file changes, command and test execution); scope defaults to "research" for a new task. State the goal, constraints, and acceptance criteria in request.
+
+Continue a task: pass the task_id returned by an earlier submission. It must belong to this conversation and the same receiving backend, and scope must match the original task. A research task cannot be continued as implementation or vice versa. To change scope, submit a new task without task_id. Continuing a running task supersedes its current step; the newly submitted request is the one that runs.
+
+request_id is required, matches letters, digits, underscore, dot or hyphen up to 128 characters, and identifies one submission. Use a fresh request_id for every new task and every follow-up; reuse it only for an identical retry. Reusing it with different request, task_id, scope, or taskSummary is rejected. Retrying with the same request_id must happen in the same backend instance; otherwise submit with a new request_id. taskSummary is optional, at most 80 characters.
 
 ## list_active_threads <!-- prompt: listActiveThreads -->
 
-Find active conversations for a handoff, shared resource, overlapping work, or a question a peer can answer. Workspace scope is the default. Use global only when the task genuinely requires another workspace in this backend instance. Pass the selected returned threadId as the destination threadId of thread_chat with action "send".
+Find active conversations for a handoff, shared resource, overlapping work, or a question a peer can answer. Returns live or unknown-status conversations in the selected scope, excluding the caller; each entry has threadId, title, cwd and status, plus activities when the thread spans more than one. Workspace scope is the default. Use global only when the task genuinely requires another workspace in this backend instance. title filters by title; cwd filters working directories in global scope only. The result's complete flag reports whether discovery finished for every backend. Pass the selected returned threadId as the destination threadId of thread_chat with action "send".
 
 ## 等待答复 <!-- prompt: expectReply -->
 
-Set to true when this conversation will wait for a reply. The wait ends when the reply arrives. Use action "stop_waiting" with messageId to end it earlier.
+Set to true when this conversation will wait for a reply. Valid for action "send" and "reply" only. The wait ends when the reply arrives. Use action "stop_waiting" with messageId to end it earlier; only the sender can do so.
 
 ## 会话查找范围 <!-- prompt: discoveryScope -->
 
@@ -61,24 +67,32 @@ Filter observed working directories in global scope. Workspace discovery follows
 
 ## thread_chat <!-- prompt: threadChat -->
 
-Coordinate asynchronously with an existing conversation. For send, use the threadId returned by list_active_threads as the destination. For reply, use the received messageId as replyTo. Claudex immediately pushes replies back to the original asking conversation and starts a new turn there if its previous turn has ended. Choose a unique requestId for each new send or reply, and reuse it on an identical retry. Claudex returns the saved messageId. Use status to troubleshoot delivery and inbox to recover incoming messages. Pass nextCursor as cursor to recover older messages.
+Coordinate asynchronously with an existing conversation. Required fields depend on action:
+
+- send: threadId, body. Use the threadId returned by list_active_threads. The target must be in the same backend runtime and must not be this conversation.
+- reply: replyTo, body. replyTo is the messageId received from the peer.
+- status: messageId.
+- stop_waiting: messageId, and only the sender may stop waiting.
+- inbox: optional cursor and limit (default 20, maximum 50). Pass the previous nextCursor as cursor to read older messages; the cursor must be a positive integer from that response.
+
+requestId is required for send and reply (at most 160 characters) unless the client supplies a stable native tool call ID. Use a unique requestId for each message and reuse it only for an identical retry with the same recipient, body, and expectReply; the same ID with different arguments is rejected. expectReply is valid for send and reply only. Claudex returns the saved messageId. Replies are pushed back to the asking conversation immediately and may start a new turn there if its previous turn has ended.
 
 ## 目标会话 ID <!-- prompt: destinationThreadId -->
 
-Destination threadId from list_active_threads for action "send".
+Destination threadId from list_active_threads for action "send". It must belong to the same backend runtime as this conversation and must not be this conversation.
 
 ## 所回复的消息 ID <!-- prompt: replyTo -->
 
-The original messageId received by this conversation.
+The original messageId received by this conversation; required for action "reply". The recipient is derived from this message.
 
 ## 消息正文 <!-- prompt: body -->
 
-Message text for send or reply.
+Message text for send or reply; required for both. At most 65536 characters.
 
 ## 请求 ID <!-- prompt: requestId -->
 
-Unique string you choose for each new send or reply, such as restart-eta-20261126-01 or a UUID. Reuse it on an identical retry to prevent duplication and get the same messageId. Required in Claude Code. Codex can supply its native tool call ID when available.
+Unique string you choose for each new send or reply, at most 160 characters, such as restart-eta-20261126-01 or a UUID. Reuse it on an identical retry to prevent duplication and get the same messageId. Required in Claude Code. Codex can supply its native tool call ID when available. Reusing an ID with a different recipient, body, or expectReply is rejected.
 
 ## 回执消息 ID <!-- prompt: messageId -->
 
-Claudex-assigned identifier for action "status" or "stop_waiting". Supply a received messageId as replyTo when replying.
+Claudex-assigned identifier, required for action "status" or "stop_waiting". Supply a received messageId as replyTo when replying. Only the sender can stop waiting for a reply to its own message.

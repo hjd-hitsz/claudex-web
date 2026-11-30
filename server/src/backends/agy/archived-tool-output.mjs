@@ -1,9 +1,13 @@
 import { evidencePage } from "../delegation/evidence-page.mjs";
 import { findAgyToolResults } from "./tmp_function/history-tool-results.mjs";
+import { readPromptSections } from "../../prompts.mjs";
 
 export const archivedToolOutput = {
   name: "read_archived_tool_output",
   title: "读取已存档的 Antigravity 工具输出",
+  description: readPromptSections("delegation/workflow.md")(
+    "archivedToolOutput",
+  ),
   annotations: { readOnlyHint: true, openWorldHint: false },
   inputSchema: {
     type: "object",

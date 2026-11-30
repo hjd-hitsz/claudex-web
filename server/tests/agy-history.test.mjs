@@ -7,7 +7,10 @@ import { DatabaseSync } from "node:sqlite";
 import { createAcpSessions } from "../src/backends/agy/acp-session.mjs";
 import { savedAgyAgent } from "../src/backends/agy/native-agent.mjs";
 import { createAgyStore } from "../src/backends/agy/session-store.mjs";
-import { readArchivedToolOutput } from "../src/backends/agy/archived-tool-output.mjs";
+import {
+  archivedToolOutput,
+  readArchivedToolOutput,
+} from "../src/backends/agy/archived-tool-output.mjs";
 import {
   findAgyToolResults,
   restoreAgyToolResults,
@@ -86,6 +89,8 @@ test("保留分叉轮次与编辑前缀，重放记录将工具调用编码成�
 });
 
 test("历史重放缩短工具输出并去重回投，仍可按调用 ID 读取原文", async () => {
+  assert.match(archivedToolOutput.description, /callId/);
+  assert.match(archivedToolOutput.description, /nextOffset/);
   const output = "长工具输出🧪\n".repeat(1000);
   const item = {
     id: "call-large",

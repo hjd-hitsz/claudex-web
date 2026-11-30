@@ -25,7 +25,7 @@ This is an automated background-task notification. Review the background_complet
 
 ## 启动后台任务 <!-- prompt: background_start -->
 
-Start an expected minutes-long command directly in the background. Use this for large downloads and lengthy builds or tests. Returns immediately with a job ID. When subsequent work depends on the result, finish the turn after a brief status update. The job's completion automatically resumes the conversation.
+Start an expected minutes-long command directly in the background. Requires command, title and check_after_ms. Use this for large downloads and lengthy builds or tests. Returns immediately with a job ID; the command runs in this conversation's working directory. When subsequent work depends on the result, finish the turn after a brief status update. The job's completion automatically resumes the conversation.
 
 ## 安排下次检查 <!-- prompt: background_schedule_check -->
 
@@ -33,7 +33,7 @@ Set or replace the next one-shot check for an existing running job in this conve
 
 ## 读取任务和日志 <!-- prompt: background_read -->
 
-读取当前对话后台任务的状态和日志。按需读取，无需轮询等待结束。
+读取当前对话后台任务的状态和日志。必填 job_id；可选 offset 指定日志字节偏移，省略时返回末尾 32 KiB。按需读取，无需轮询等待结束；返回任务状态、日志片段和下一偏移。
 
 ## 列出任务 <!-- prompt: background_list -->
 
@@ -45,24 +45,24 @@ Set or replace the next one-shot check for an existing running job in this conve
 
 ## 任务 ID <!-- prompt: job_id -->
 
-后台工具返回的任务 ID
+后台工具返回的任务 ID，必须属于当前对话，用于读取、安排检查或取消该任务。
 
 ## 执行命令 <!-- prompt: command -->
 
-在当前对话工作目录执行的 shell 命令
+在当前对话工作目录执行的 shell 命令，最多 100000 个字符。
 
 ## 任务标题 <!-- prompt: title -->
 
-简短任务名称
+简短任务名称，最多 200 个字符。
 
 ## 软检查间隔 <!-- prompt: check_after_ms -->
 
-Required delay in milliseconds until a one-shot check if still running. The process continues. {{checkEstimate}}
+Required delay in milliseconds until the next one-shot check if the job is still running. Accepted range is 60000 to 604800000 (1 minute to 7 days); shorter values are rejected. The process continues running. This is a soft check, not polling. {{checkEstimate}}
 
 ## 硬时限 <!-- prompt: timeout_ms -->
 
-可选硬时限，单位毫秒。到期终止进程，仅用于确实需要限制运行时长的任务。
+可选硬时限，单位毫秒，范围 1 至 604800000。到期终止进程，仅用于确实需要限制运行时长的任务。省略时不设硬时限。
 
 ## 日志字节偏移 <!-- prompt: offset -->
 
-日志字节偏移；省略时读取末尾
+日志字节偏移，非负整数；省略时读取末尾 32 KiB。用返回的下一偏移继续读取。
