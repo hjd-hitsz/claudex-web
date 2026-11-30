@@ -3,7 +3,7 @@ import { resolveNativeSecretaryRole } from "./delegation/settings.mjs";
 import { createDelegationModes } from "./delegation/source-modes.mjs";
 import { delegationModeRequests } from "./delegation/mode-requests.mjs";
 import { createNativeDelegation } from "./delegation/native.mjs";
-import { delegationRequest } from "./delegation/routing.mjs";
+import { createDelegationRequests } from "./delegation/routing.mjs";
 import { listBackendThreads } from "../conversation-manager/catalog.mjs";
 import { createBackgroundService } from "./codex/background-service.mjs";
 import { bindConversationTools } from "../conversation-manager/backend-binding.mjs";
@@ -95,6 +95,10 @@ export function createBackendManager({
     call,
     current: (entry) => !closed && instances.get(entry.backend.id) === entry,
   });
+  const delegationRequest = createDelegationRequests(
+    delegation,
+    (id, method, params) => call(instance(id), method, params),
+  );
   const publicBackends = () =>
     [...instances.values()].map(({ backend, adapter, error }) => ({
       ...backend,
@@ -409,7 +413,7 @@ export function createBackendManager({
       return reply(
         await listBackendThreads(params, { instances, instance, call }),
       );
-    const operation = delegationRequest(delegation, method, params, target);
+    const operation = delegationRequest(method, params, target);
     if (operation) return reply(await operation);
     const entry = instance(target.backendId);
     if (workspace.handles(method, entry.backend, entry.adapter.workspaceOwner))

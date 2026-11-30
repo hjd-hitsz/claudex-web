@@ -122,7 +122,7 @@ async function scan(path, threadId, turnIds, onlyCallId, options) {
         if (turnIds.has(owner)) turns.set(owner, snapshot);
         continue;
       }
-      if (!turnIds.has(owner)) continue;
+      if (!owner || (turnIds && !turnIds.has(owner))) continue;
       if (!turns.has(owner))
         turns.set(owner, {
           calls: new Map(),

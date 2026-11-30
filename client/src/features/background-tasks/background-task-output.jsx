@@ -4,6 +4,7 @@ import { rpc, useStore } from "../../store.js";
 import { useBackgroundPoll } from "./use-background-poll.js";
 import { workspaceDownloadProps } from "../../infrastructure/workspace-files.js";
 import { BackgroundCheckTime } from "./background-check-time.jsx";
+import { backgroundTaskParams } from "./background-task-address.js";
 
 const statuses = {
   succeeded: "已完成",
@@ -29,10 +30,10 @@ export function BackgroundTaskOutput({ task }) {
     1000,
     async (current) => {
       try {
-        const next = await rpc("thread/backgroundTasks/read", {
-          threadId: task.threadId,
-          taskId: task.id,
-        });
+        const next = await rpc(
+          "thread/backgroundTasks/read",
+          backgroundTaskParams(task),
+        );
         if (!current()) return true;
         setResult(next);
         setError("");

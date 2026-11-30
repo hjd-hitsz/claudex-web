@@ -13,22 +13,6 @@ export function createCodexBackgroundActivity(transport, background, upstream) {
     return readOwners();
   }
 
-  async function hasNativeTerminal(threadId) {
-    try {
-      const { data } = await transport.call(
-        "thread/backgroundTerminals/list",
-        { threadId, limit: 1 },
-        { trackThread: false },
-      );
-      return data.length > 0;
-    } catch (error) {
-      // With a validated ID from loaded/list, Invalid Request means the
-      // thread unloaded before its terminals could be read.
-      if (error instanceof CodexRpcError && error.code === -32600) return false;
-      throw error;
-    }
-  }
-
   async function nativeThreads() {
     const loaded = new Set();
     const running = new Set();
@@ -40,7 +24,7 @@ export function createCodexBackgroundActivity(transport, background, upstream) {
         cursor,
       });
       const terminals = await Promise.allSettled(
-        page.data.map(hasNativeTerminal),
+        page.data.map((threadId) => hasNativeTerminal(transport, threadId)),
       );
       for (const [index, result] of terminals.entries()) {
         const threadId = page.data[index];
@@ -80,4 +64,19 @@ export function createCodexBackgroundActivity(transport, background, upstream) {
     });
     return pending;
   };
+}
+
+export async function hasNativeTerminal(transport, threadId) {
+  try {
+    const { data } = await transport.call(
+      "thread/backgroundTerminals/list",
+      { threadId, limit: 1 },
+      { trackThread: false },
+    );
+    return data.length > 0;
+  } catch (error) {
+    // The native thread can unload before its terminals are read.
+    if (error instanceof CodexRpcError && error.code === -32600) return false;
+    throw error;
+  }
 }

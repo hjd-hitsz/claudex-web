@@ -2,8 +2,13 @@ import { SubAgentConversation } from "./subagent-conversation.jsx";
 import { DelegationDetails } from "./delegation-details.jsx";
 import { delegationLabels } from "../../domain/delegation.js";
 import { BackgroundTaskOutput } from "../background-tasks/background-task-output.jsx";
-import { BackgroundTaskList } from "../background-tasks/background-task-list.jsx";
+import {
+  BackgroundTaskList,
+  backgroundTaskGroups,
+} from "../background-tasks/background-task-list.jsx";
+import { resourceTarget } from "../../../../shared/backend-identity.mjs";
 import { BackgroundTasks } from "../background-tasks/background-task-provider.jsx";
+import { backgroundTaskKey } from "../background-tasks/background-task-address.js";
 import { GoalEditor } from "../commands/goal-editor.jsx";
 import { useSurfaceResize } from "../../ui/surface-resize.jsx";
 import React, {
@@ -41,6 +46,20 @@ export function ContextCard() {
   const s = useStore();
   const backgroundTasks = useContext(BackgroundTasks);
   const agents = contextAgentRows(s.items);
+  const groups = backgroundTaskGroups(backgroundTasks.tasks);
+  const ownerId = ({ agent }) =>
+    agent.delegation?.taskId ??
+    resourceTarget(agent.id).nativeId.split("/").at(-1);
+  const agentsByOwner = new Map(
+    agents.map((entry) => [ownerId(entry), entry.agent]),
+  );
+  const groupsByOwner = new Map(groups.map((group) => [group.id, group]));
+  const listedAgents = agents.flatMap((entry) => {
+    const group = groupsByOwner.get(ownerId(entry));
+    if (!group) return [entry];
+    if (entry.agent.delegation || entry.agent.status !== "completed") return [];
+    return [{ ...entry, title: group.title || entry.title }];
+  });
   return (
     <section className="context-card" aria-label="对话功能">
       <div className="context-card-heading">
@@ -71,22 +90,27 @@ export function ContextCard() {
         backgroundTasks.error) && (
         <BackgroundTaskList
           {...backgroundTasks}
+          groups={groups}
+          openGroup={(id) => {
+            const agent = agentsByOwner.get(id);
+            return agent && (() => openSubAgent(agent));
+          }}
           onSelect={(task) =>
             set({
               panel: "background-task",
-              panelBackgroundTask: { ...task, threadId: s.current.id },
+              panelBackgroundTask: { ...task, rootThreadId: s.current.id },
             })
           }
         />
       )}
-      {agents.length > 0 && (
+      {listedAgents.length > 0 && (
         <div className="context-agents">
           <div className="context-section-heading">
             <strong>子代理</strong>
-            <small>{agents.length}</small>
+            <small>{listedAgents.length}</small>
           </div>
           <div className="context-agent-list">
-            {agents.map(({ agent, title, identifier, tooltip }) => (
+            {listedAgents.map(({ agent, title, identifier, tooltip }) => (
               <button
                 key={agent.id}
                 title={tooltip ?? title}
@@ -127,7 +151,8 @@ export function ContextWorkspace({ toggleRef }) {
     active: detailsOpen && Boolean(s.panel),
   });
   const task =
-    s.panelBackgroundTask?.threadId === s.current?.id
+    (s.panelBackgroundTask?.rootThreadId ?? s.panelBackgroundTask?.threadId) ===
+    s.current?.id
       ? s.panelBackgroundTask
       : null;
   const selectedAgent =
@@ -195,10 +220,7 @@ export function ContextWorkspace({ toggleRef }) {
         )}
         {s.panel === "goal" && s.current && <GoalEditor key={s.current.id} />}
         {s.panel === "background-task" && task && detailsOpen && (
-          <BackgroundTaskOutput
-            key={task.threadId + "/" + task.id}
-            task={task}
-          />
+          <BackgroundTaskOutput key={backgroundTaskKey(task)} task={task} />
         )}
         {s.panel === "changes" && (
           <div className="context-panel">

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { subagentModelParams } from "../../server/src/backends/codex/subagent-model.mjs";
+import { codexBackgroundTasks } from "../../server/src/backends/codex/background-task-views.mjs";
 const root = await mkdtemp(join(tmpdir(), "codex-subagent-native-"));
 const requests = [];
 let sequence = 0;
@@ -17,9 +18,22 @@ const server = http.createServer(async (req, res) => {
   requests.push(input);
   console.log(JSON.stringify({ model: input.model }));
   const parent = input.model === "gpt-6.1-sol";
-  const already = JSON.stringify(input.input).includes("spawn-proof");
-  const item =
-    parent && !already
+  const history = JSON.stringify(input.input);
+  const already = history.includes("spawn-proof");
+  const item = !history.includes("terminal-proof")
+    ? {
+        type: "function_call",
+        id: "fc_terminal",
+        call_id: "terminal-proof",
+        name: "exec_command",
+        namespace: "functions",
+        arguments: JSON.stringify({
+          cmd: "printf terminal-ready; exec sleep 30",
+          yield_time_ms: 1000,
+          login: false,
+        }),
+      }
+    : parent && !already
       ? {
           type: "function_call",
           id: "fc_spawn",
@@ -130,6 +144,58 @@ try {
     requests.find((request) => request.model === "gpt-6-luna").reasoning
       ?.effort,
     "high",
+  );
+  const threadId = started.thread.id;
+  const { backgroundViews } = codexBackgroundTasks(
+    { ready: true, call },
+    undefined,
+    "ws://127.0.0.1",
+  );
+  const list = backgroundViews.get("thread/backgroundTasks/list");
+  const read = backgroundViews.get("thread/backgroundTasks/read");
+  const stop = backgroundViews.get("thread/backgroundTasks/cancel");
+  const snapshot = () => list({ threadId, includeRelated: true });
+  async function waitForTasks(count) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const result = await snapshot();
+      assert.equal(result.error, undefined);
+      if (result.tasks.length === count) return result.tasks;
+      await delay(50);
+    }
+    assert.fail(`Expected ${count} terminal tasks`);
+  }
+  const [main, child] = await waitForTasks(2);
+  assert.equal(main.owner, undefined);
+  assert.deepEqual(child.owner, {
+    kind: "agent",
+    id: child.threadId,
+    label: "proof",
+  });
+  assert.equal(main.id, child.id);
+  assert.equal(main.title, child.title);
+  const childAddress = {
+    threadId,
+    taskId: child.id,
+    executionThreadId: child.threadId,
+  };
+  assert.equal((await read(childAddress)).status, "running");
+  let childOutput = "";
+  for (let attempt = 0; !childOutput && attempt < 100; attempt++) {
+    childOutput = (await read(childAddress)).output;
+    if (!childOutput) await delay(50);
+  }
+  assert.match(childOutput, /terminal-ready/);
+  await stop(childAddress);
+  assert.deepEqual(await waitForTasks(1), [main]);
+  await stop({ threadId, taskId: main.id });
+  await waitForTasks(0);
+  console.log(
+    JSON.stringify({
+      sameNameAndId: true,
+      childOwner: child.owner,
+      isolatedStop: true,
+      childOutput,
+    }),
   );
   console.log("PASS native Codex child model");
 } finally {

@@ -47,6 +47,9 @@ packages/translation-engine/bin/tokenizer-linux-*
 /server/src/backends/codex/streaming-messages.mjs
 /server/src/bridge/product-methods.mjs
 /server/src/backends/codex/background-task-views.mjs
+/server/src/backends/codex/background-task-scope.mjs
+/server/src/backends/codex/native-task-views.mjs
+/server/src/backends/codex/native-terminal-retention.mjs
 /server/src/backends/codex/native-background-handoff.mjs
 /server/src/backends/claude/runtime.mjs
 /server/src/backends/claude/native-control.mjs

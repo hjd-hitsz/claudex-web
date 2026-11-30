@@ -12,6 +12,7 @@ import {
   recoverAgents,
   agentTurns,
 } from "../../server/src/backends/claude/agent-history.mjs";
+import { createBackgroundTasks } from "../../server/src/backends/claude/background-tasks.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "claude-native-subagents-"));
 const cwd = join(root, "workspace"),
@@ -19,12 +20,29 @@ const cwd = join(root, "workspace"),
 await mkdir(cwd);
 const toolId = "native-child-task-proof";
 let sent = false;
+let childBash = false;
 const service = await messagesServer((request) => {
   const text = JSON.stringify(request.messages);
   if (text.includes(toolId))
     return [{ type: "text", text: "PARENT_NATIVE_ANSWER_PROOF" }];
-  if (text.includes("CHILD_NATIVE_TASK_PROOF"))
+  if (text.includes("CHILD_NATIVE_TASK_PROOF")) {
+    if (!childBash) {
+      childBash = true;
+      return [
+        {
+          type: "tool_use",
+          id: "subagent-shell-proof",
+          name: "Bash",
+          input: {
+            command: "printf CHILD_TERMINAL_OUTPUT; sleep 3",
+            description: "Child terminal proof",
+            run_in_background: true,
+          },
+        },
+      ];
+    }
     return [{ type: "text", text: "CHILD_NATIVE_ANSWER_PROOF" }];
+  }
   if (!sent && request.tools?.some((tool) => tool.name === "Agent")) {
     sent = true;
     return [
@@ -56,9 +74,32 @@ const provider = {
 const id = randomUUID(),
   messages = [];
 let native;
+const sessions = { [id]: { id, cwd } };
+const background = createBackgroundTasks({
+  storage: { read: async () => ({ sessions }) },
+  save: async (threadId, update) => {
+    sessions[threadId] = update(sessions[threadId]);
+  },
+  emit: () => {},
+});
+const list = background.handlers.get("thread/backgroundTasks/list");
+let childTerminal;
+const finished = Promise.withResolvers();
+const prompt = (async function* () {
+  yield {
+    type: "user",
+    session_id: "",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content: "Delegate the native child proof to a general-purpose agent.",
+    },
+  };
+  await finished.promise;
+})();
 try {
   native = query({
-    prompt: "Delegate the native child proof to a general-purpose agent.",
+    prompt,
     options: {
       cwd,
       env: providerRuntimeEnvironment(provider, backend),
@@ -73,7 +114,41 @@ try {
       settingSources: [],
     },
   });
-  for await (const message of native) messages.push(message);
+  for await (const message of native) {
+    messages.push(message);
+    await background.event(id, message, {
+      query: native,
+      lastTurnId: "fixture-turn",
+    });
+    if (
+      message.subtype === "task_started" &&
+      message.task_type === "local_bash"
+    ) {
+      assert.ok(message.parent_task_id);
+      childTerminal = (await list({ threadId: id })).tasks.find(
+        ({ id }) => id === message.task_id,
+      );
+      assert.deepEqual(childTerminal?.owner, {
+        kind: "agent",
+        id: message.parent_task_id,
+        label: "Native child proof",
+      });
+      const { status } = await background.handlers.get(
+        "thread/backgroundTasks/read",
+      )({
+        threadId: id,
+        taskId: childTerminal.id,
+      });
+      assert.equal(status, "running");
+    }
+    if (
+      message.subtype === "task_notification" &&
+      message.task_id === childTerminal?.id
+    )
+      finished.resolve();
+  }
+  assert.ok(childTerminal, "the native subagent starts a real shell task");
+  assert.deepEqual((await list({ threadId: id })).tasks, []);
   assert.ok(sent, "the parent makes a real Agent tool call");
   const result = messages.findLast((message) => message.type === "result");
   assert.equal(result?.is_error, false, JSON.stringify(result));
@@ -119,9 +194,12 @@ try {
       initialTask: true,
       nativeAnswer: true,
       childMessages: child.length,
+      terminalOwner: childTerminal.owner,
+      terminalRemovedAfterExit: true,
     }),
   );
 } finally {
+  finished.resolve();
   native?.close();
   await service.close();
   await rm(root, { recursive: true, force: true });

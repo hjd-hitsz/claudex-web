@@ -4,18 +4,60 @@
   padding-top: 0.230769rem;
 }
 
-.context-background-tasks ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.background-task-groups {
   overflow-y: auto;
   scrollbar-width: thin;
   max-height: min(20rem, 38vh);
 }
 
-.context-background-tasks li {
+.background-task-group + .background-task-group {
+  border-top: 1px solid var(--border);
+  margin-top: 0.307692rem;
+  padding-top: 0.307692rem;
+}
+
+.background-task-group-heading {
   display: flex;
   align-items: center;
+  gap: 0.384615rem;
+  min-height: 1.846154rem;
+  padding-inline: 0.461538rem 0;
+  color: var(--muted);
+}
+
+.background-task-group-heading > small {
+  flex: none;
+  white-space: nowrap;
+}
+
+.background-task-group-name {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 0.923077rem;
+  line-height: 1.384615rem;
+}
+
+.background-task-group-heading > .icon-button {
+  margin-inline-start: auto;
+}
+
+.background-task-agent-group {
+  border-inline-start: 1px solid var(--border);
+  margin-inline-start: 0.461538rem;
+}
+
+.context-background-tasks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.background-task-row {
+  display: flex;
+  align-items: flex-start;
   gap: 0.230769rem;
 }
 
@@ -28,10 +70,10 @@
   min-width: 0;
   flex: 1;
   gap: 0.615385rem;
-  align-items: center;
+  align-items: flex-start;
   border: 0;
   border-radius: 7px;
-  padding: 0.3077rem 0.4615rem;
+  padding: 0.461538rem;
   background: transparent;
   text-align: start;
   justify-content: flex-start;
@@ -44,6 +86,7 @@
 .background-task-select svg {
   flex: none;
   color: var(--muted);
+  margin-top: calc((1.384615rem - 15px) / 2);
 }
 
 .background-task-select > span {
@@ -51,10 +94,24 @@
   min-width: 0;
 }
 
+.background-task-title {
+  display: flex;
+  gap: 0.384615rem;
+  min-width: 0;
+  line-height: 1.384615rem;
+}
+
 .background-task-select strong,
 .background-task-panel-title {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-task-times {
+  display: flex;
+  column-gap: 0.461538rem;
+  flex-wrap: wrap;
   white-space: nowrap;
 }
 

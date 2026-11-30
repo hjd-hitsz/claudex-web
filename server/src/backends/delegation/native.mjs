@@ -215,6 +215,25 @@ export function createNativeDelegation({
           )
         : submit(source, actor, input),
     ...runtime,
+    requestBackgroundTask(backendId, method, params) {
+      const source = backendEntry(backendId)?.backend;
+      return runtime.backgroundTasks.request(method, params, (task) =>
+        Boolean(
+          source &&
+          resourceTarget(task.parentId).backendId === backendId &&
+          task.sourceRuntime === runtimeIdentity(source),
+        ),
+      );
+    },
+    listBackgroundTasks(threadId) {
+      const source = backendEntry(resourceTarget(threadId).backendId)?.backend;
+      if (!source) return { tasks: [] };
+      const runtimeId = runtimeIdentity(source);
+      return runtime.backgroundTasks.list(
+        threadId,
+        (task) => task.sourceRuntime === runtimeId,
+      );
+    },
     snapshot: () => snapshot,
     async tasks(threadId) {
       const { backendId } = resourceTarget(threadId);

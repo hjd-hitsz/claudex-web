@@ -1,5 +1,5 @@
-import { backgroundTaskViews } from "./background-task-views.mjs";
-import { createCodexBackgroundActivity } from "./background-activity.mjs";
+import { codexBackgroundTasks } from "./background-task-views.mjs";
+import { hasNativeTerminal } from "./background-activity.mjs";
 import { observeCodexWork } from "./native-activity.mjs";
 import {
   backgroundParams,
@@ -119,6 +119,7 @@ export function createCodexAdapter({
         (researchThreads.has(threadId) || backgroundEnabled()),
       ),
     upstream: config.upstreamUrl,
+    hasNativeTerminal: (id) => hasNativeTerminal(transport, id),
     onSettled: () => subscriptions.releaseUnusedThreads(),
   });
   const transport = createUpstream({
@@ -254,7 +255,7 @@ export function createCodexAdapter({
     compactions,
     activeTurns,
     activeThreads,
-    backgroundHandoffPending: handoff.pending,
+    backgroundHandoffPending: handoff.holdsThread,
     readSecretaryRole,
     resumeNative: async (params, role) =>
       transport.call(
@@ -284,7 +285,7 @@ export function createCodexAdapter({
     broadcast,
   });
   const { files } = methods;
-  const backgroundActivity = createCodexBackgroundActivity(
+  const { backgroundActivity, backgroundViews } = codexBackgroundTasks(
     transport,
     background,
     config.upstreamUrl,
@@ -342,10 +343,7 @@ export function createCodexAdapter({
     undoing: files.undoing,
     ...subscriptions,
     ...methods,
-    online: new Map([
-      ...methods.online,
-      ...backgroundTaskViews(background, config.upstreamUrl),
-    ]),
+    online: new Map([...methods.online, ...backgroundViews]),
     includeBackground: (threadId) =>
       Boolean(background?.listening()) ||
       (researchThreads.has(threadId)

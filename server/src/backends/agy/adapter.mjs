@@ -13,6 +13,7 @@ import {
   hasAgyHistoryAction,
 } from "./tmp_function/native-history-actions.mjs";
 import { agyBackgroundMethods } from "./tmp_function/background-tasks.mjs";
+import { delegationBackgroundMethods } from "../delegation/background-tasks.mjs";
 import { agyPluginMethods } from "./tmp_function/plugin-status.mjs";
 import { createAcpSessions } from "./acp-session.mjs";
 import { countAgyCompactions } from "./context-usage.mjs";
@@ -326,12 +327,16 @@ export function createAgyAdapter({
 
   async function request(method, p) {
     if (isDelegationThread(p.threadId)) {
+      if (delegationBackgroundMethods.has(method))
+        return execution.backgroundTasks.request(method, p);
       if (agyHistoryMethods.has(method) || method === "lan/agents/messages")
         return execution.history(method, p);
       throw new Error("委派对话只支持读取历史");
     }
     const handler = offline.get(method) || online.get(method);
     if (handler) return handler(p);
+    if (method === "thread/backgroundTasks/list" && p.includeRelated === true)
+      return execution.backgroundTasks.list(p.threadId);
     if (background.has(method)) return background.get(method)(p);
     if (plugins.has(method)) return plugins.get(method)(p);
     if (method === "model/list") {

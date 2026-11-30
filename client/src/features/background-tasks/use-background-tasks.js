@@ -2,6 +2,10 @@ import { useMemo, useState } from "react";
 import { backgroundCheckKey } from "../../domain/background-results.js";
 import { refreshBackgroundResults, rpc } from "../../store.js";
 import { useBackgroundPoll } from "./use-background-poll.js";
+import {
+  backgroundTaskKey,
+  backgroundTaskParams,
+} from "./background-task-address.js";
 
 const empty = {
   tasks: [],
@@ -33,13 +37,20 @@ export function useBackgroundTasks(threadId, enabled) {
     async (current) => {
       try {
         const {
-          tasks,
+          tasks: loaded,
           completed = [],
           checks = [],
           error,
           status,
-        } = await rpc("thread/backgroundTasks/list", { threadId });
+        } = await rpc("thread/backgroundTasks/list", {
+          threadId,
+          includeRelated: true,
+        });
         if (!current()) return;
+        const tasks = loaded.map((task) => ({
+          ...task,
+          threadId: task.threadId ?? threadId,
+        }));
         update(({ stopError, tasks: previous }) => ({
           tasks: status === "failed" ? previous : tasks,
           stale: status === "failed" && previous.length > 0,
@@ -49,11 +60,15 @@ export function useBackgroundTasks(threadId, enabled) {
               ? error + "。当前显示上次读取的任务。"
               : error
             : "",
-          stopError: tasks.some((task) => task.id === stopError?.id)
+          stopError: tasks.some(
+            (task) => backgroundTaskKey(task) === stopError?.key,
+          )
             ? stopError
             : null,
         }));
-        for (const task of tasks) scope.watched.add(task.id);
+        for (const task of tasks)
+          if (!task.owner && task.threadId === threadId)
+            scope.watched.add(task.id);
         const pending = completed
           .filter(
             (task) =>
@@ -87,14 +102,15 @@ export function useBackgroundTasks(threadId, enabled) {
   );
 
   async function stop(task) {
-    update(() => ({ stopping: task.id, stopError: null }));
+    const key = backgroundTaskKey(task);
+    update(() => ({ stopping: key, stopError: null }));
     try {
-      await rpc("thread/backgroundTasks/cancel", { threadId, taskId: task.id });
+      await rpc("thread/backgroundTasks/cancel", backgroundTaskParams(task));
       update(({ tasks }) => ({
-        tasks: tasks.filter((entry) => entry.id !== task.id),
+        tasks: tasks.filter((entry) => backgroundTaskKey(entry) !== key),
       }));
     } catch (failure) {
-      update(() => ({ stopError: { id: task.id, message: failure.message } }));
+      update(() => ({ stopError: { key, message: failure.message } }));
     } finally {
       update(() => ({ stopping: null }));
     }

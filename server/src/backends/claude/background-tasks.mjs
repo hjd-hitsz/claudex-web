@@ -126,6 +126,14 @@ export function createBackgroundTasks({ storage, save, emit }) {
         command: task.description || task.summary || "后台终端",
         cwd: session.cwd,
         status: task.status,
+        owner: task.parent_task_id && {
+          kind: "agent",
+          id: task.parent_task_id,
+          label:
+            session.agents?.[`agent/${p.threadId}/${task.parent_task_id}`]
+              ?.name ||
+            session.backgroundTasks[task.parent_task_id]?.description,
+        },
       }));
     return tasks;
   }
@@ -189,6 +197,7 @@ export function createBackgroundTasks({ storage, save, emit }) {
             title: task.command,
             status: "running",
             startedAt: task.startedAt,
+            ...(task.owner && { owner: task.owner }),
           })),
         }),
       ],

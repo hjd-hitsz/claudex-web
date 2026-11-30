@@ -11,6 +11,7 @@ import {
 import { createExecutors, executorLabel } from "./executors.mjs";
 import { readDelegationStep } from "./step-details.mjs";
 import { createDelegationExecution } from "./delegation-execution.mjs";
+import { createDelegationBackgroundTasks } from "./background-tasks.mjs";
 
 export function createDelegationRuntime({
   store,
@@ -221,6 +222,12 @@ export function createDelegationRuntime({
       readDelegationStep(store, executor, parent, input),
     history: (method, params) =>
       readDelegationHistory(store, executor, method, params, validateParent),
+    backgroundTasks: createDelegationBackgroundTasks({
+      store,
+      executor,
+      validateParent,
+      resourceThreadId,
+    }),
     async readExecutorBackground(task) {
       const entry = await executor.resolve(task);
       return executor.backgrounds(entry, task.executor.threadId, {

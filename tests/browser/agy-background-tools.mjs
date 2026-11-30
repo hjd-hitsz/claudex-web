@@ -17,6 +17,7 @@ import {
 } from "../../server/src/backends/agy/worker-ipc.mjs";
 import { taskRequest } from "../../packages/background-terminal/client.mjs";
 import { authenticationFixture } from "../helpers/auth.mjs";
+import { backgroundSidebarDom } from "../helpers/background-sidebar-dom.mjs";
 
 const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_MODULE));
 const agy =
@@ -122,6 +123,7 @@ const gemini = createServer(async (req, res) => {
               request: trace,
               request_id: trace === "外部终端验证" ? "foreign" : "primary",
               scope: "implementation",
+              taskSummary: trace,
               toolSummary: trace,
             },
           },
@@ -154,6 +156,8 @@ const gemini = createServer(async (req, res) => {
   res.writeHead(200, { "content-type": "application/json" }).end(response);
 });
 const starts = new Map();
+let spawned = false;
+let childShell = false;
 const responses = createServer(async (req, res) => {
   if (req.url !== "/v1/responses") return res.writeHead(404).end();
   const body = await readJson(req);
@@ -174,16 +178,32 @@ const responses = createServer(async (req, res) => {
       },
     ],
   };
-  if (!title && sequence <= (primary ? 2 : 1)) {
-    const tool = body.tools
-      .flatMap(
-        (entry) =>
-          entry.tools?.map((child) => ({
-            ...child,
-            namespace: entry.name,
-          })) || [entry],
-      )
-      .find(({ name }) => name === "background_start");
+  const tools =
+    body.tools?.flatMap(
+      (entry) =>
+        entry.tools?.map((child) => ({
+          ...child,
+          namespace: entry.name,
+        })) || [entry],
+    ) || [];
+  const child = text.includes("CHILD_SIDEBAR_PROOF") && !primary;
+  if (!title && child && !childShell) {
+    childShell = true;
+    const tool = tools.find(({ name }) => name === "exec_command");
+    assert(tool);
+    item = {
+      type: "function_call",
+      name: tool.name,
+      namespace: tool.namespace,
+      call_id: "child-sidebar-shell",
+      arguments: JSON.stringify({
+        cmd: "for n in 1 2 3 4 5; do printf 'SUBAGENT_OUTPUT\\n'; sleep 1; done; exec sleep 600",
+        yield_time_ms: 1000,
+        login: false,
+      }),
+    };
+  } else if (!title && !child && sequence <= (primary ? 2 : 1)) {
+    const tool = tools.find(({ name }) => name === "background_start");
     assert(tool);
     starts.set(group, sequence);
     const marker = group.toUpperCase() + "_" + sequence;
@@ -196,6 +216,21 @@ const responses = createServer(async (req, res) => {
         title: marker,
         command: `printf '%s\\n' '${marker}_OUTPUT'; exec sleep 600`,
         check_after_ms: 300000,
+      }),
+    };
+  } else if (!title && primary && !spawned) {
+    spawned = true;
+    const tool = tools.find(({ name }) => name === "spawn_agent");
+    assert(tool);
+    item = {
+      type: "function_call",
+      name: tool.name,
+      namespace: tool.namespace,
+      call_id: "spawn-terminal-proof",
+      arguments: JSON.stringify({
+        task_name: "terminal-proof",
+        fork_turns: "none",
+        message: "CHILD_SIDEBAR_PROOF",
       }),
     };
   }
@@ -375,6 +410,21 @@ try {
       evidence.rpc[key] = (evidence.rpc[key] || 0) + 1;
     }),
   );
+  const relatedRequests = new Set();
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const { id, params } = JSON.parse(payload);
+      if (params?.includeRelated) relatedRequests.add(id);
+    });
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const { id, result } = JSON.parse(payload);
+      if (!relatedRequests.delete(id) || !result?.tasks?.length) return;
+      if (result.tasks.some(({ executionThreadId }) => executionThreadId))
+        evidence.relatedTasks = result.tasks;
+    });
+  });
   await page.goto(url);
   await page.getByRole("heading", { name: /今天想完成什么/ }).waitFor();
   const button = (name) =>
@@ -453,6 +503,15 @@ try {
   await counter.waitFor();
   await openOverview();
   await button("停止 PRIMARY_2").waitFor();
+  const childTerminal = tasks.getByRole("button", {
+    name: /^停止 .*SUBAGENT_OUTPUT/,
+  });
+  await childTerminal.waitFor();
+  const delegation = tasks.getByRole("group", {
+    name: "委派会话 主会话终端验证",
+  });
+  assert.equal(await delegation.locator(":scope > ul > li").count(), 2);
+  await delegation.getByRole("group", { name: /^子代理 \S+/ }).waitFor();
   assert.equal(await button("停止 FOREIGN_1").count(), 0);
   const main = await until(
     async () =>
@@ -463,7 +522,60 @@ try {
       ),
     "主会话委派未受理",
   );
-  await capture("04-list-light");
+  assert.equal(
+    evidence.relatedTasks
+      ?.find(({ executionThreadId }) => executionThreadId)
+      ?.owner.id.split("/")[0],
+    main.id,
+  );
+  evidence.groupedSidebar = {};
+  for (const width of [1400, 390]) {
+    await page.setViewportSize({ width, height: 920 });
+    await openOverview();
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      const snapshot = await backgroundSidebarDom(page);
+      assert.equal(snapshot.viewport.width, width);
+      assert.equal(snapshot.rows.length, 3);
+      assert.equal(snapshot.composerCounter, "后台终端，3 个运行中");
+      assert.equal(
+        snapshot.headings.filter(({ name }) => name === "主会话终端验证")
+          .length,
+        1,
+      );
+      assert(
+        snapshot.headings.every(
+          ({ horizontalOverflow, lines, noWrap }) =>
+            horizontalOverflow <= 1 && lines === 1 && noWrap,
+        ),
+      );
+      assert(
+        snapshot.rows.every(
+          ({ iconOffset, stopOffset, overlapsStop }) =>
+            Math.abs(iconOffset) <= 1 &&
+            Math.abs(stopOffset) <= 2 &&
+            !overlapsStop,
+        ),
+      );
+      evidence.groupedSidebar[`${width}-${colorScheme}`] = snapshot;
+      await capture(`grouped-${width}-${colorScheme}`);
+    }
+  }
+  await page.setViewportSize({ width: 1400, height: 920 });
+  await openOverview();
+  await page.emulateMedia({ colorScheme: "light" });
+  await tasks
+    .locator(".background-task-select")
+    .filter({ hasText: "SUBAGENT_OUTPUT" })
+    .click();
+  await page
+    .getByRole("region", { name: "后台终端输出" })
+    .getByText(/^SUBAGENT_OUTPUT/)
+    .waitFor();
+  await button("返回概览").click();
+  await childTerminal.click();
+  await childTerminal.waitFor({ state: "detached" });
+  assert.equal(await button("停止 PRIMARY_2").count(), 1);
   await tasks.getByRole("button", { name: /^PRIMARY_1\b/ }).click();
   const log = page.getByRole("region", { name: "后台终端输出" });
   await log.getByText("PRIMARY_1_OUTPUT", { exact: true }).waitFor();
@@ -515,6 +627,9 @@ try {
       await zoom.selectOption("1");
       await openOverview();
       await button("停止 PRIMARY_2").waitFor();
+      evidence.sidebar ??= {};
+      evidence.sidebar[`${width}-${colorScheme}`] =
+        await backgroundSidebarDom(page);
       await capture(`06-list-${width}-${colorScheme}`);
     }
   }
