@@ -1,4 +1,4 @@
-import { backgroundNoticeKeys } from "../domain/background-results.js";
+import { createBackgroundHistoryReader } from "./background-history.js";
 import {
   newDraftKey,
   readNewDraft,
@@ -26,6 +26,7 @@ export function createThreadNavigation({
   transport,
   models,
   records,
+  cache,
   getConnectionRevision,
   activateBackend = async () => {},
   selectProvider = () => {},
@@ -99,7 +100,12 @@ export function createThreadNavigation({
   }
   async function openThread(
     id,
-    { preserveServiceTier = false, forkResult, refreshMetadata = false } = {},
+    {
+      preserveServiceTier = false,
+      forkResult,
+      refreshMetadata = false,
+      forceHistory = false,
+    } = {},
   ) {
     if (!backendEnabled(get().backends, resourceTarget(id).backendId)) return;
     if (get().current && !get().loading) models.rememberModelSelection();
@@ -129,11 +135,13 @@ export function createThreadNavigation({
           : undefined;
       const read =
         created || rpc("thread/read", { threadId: id, includeTurns: false });
-      const firstPage = prefetchThreadItems(
+      const prepared = prefetchThreadItems(
         rpc,
         id,
         get,
         records.turnRevisions,
+        cache,
+        forceHistory,
       );
       const r = await read;
       if (epoch !== opening || records.deletedThreads.has(id)) return;
@@ -208,7 +216,8 @@ export function createThreadNavigation({
         ...(backendId === "codex" && { forkResult: created }),
       };
       await loadHistory(epoch, {
-        firstPage: r.thread.status?.type === "active" ? undefined : firstPage,
+        prepared: r.thread.status?.type === "active" ? undefined : prepared,
+        forceHistory,
         onFirstPage: () => {
           set({ loading: false });
           access = refreshThreadAccess(accessOptions);
@@ -385,57 +394,18 @@ export function createThreadNavigation({
     getConnectionRevision,
     historyRevision: () => historyRevision,
     opening: () => opening,
+    records,
+    cache,
   });
-  async function refreshBackgroundResults(threadId, noticeKeys) {
-    if (get().current?.id !== threadId) return [];
-    const epoch = opening;
-    const history = historyRevision;
-    const connection = getConnectionRevision();
-    const current = () =>
-      epoch === opening &&
-      history === historyRevision &&
-      connection === getConnectionRevision() &&
-      get().connected &&
-      get().current?.id === threadId;
-    const state = get();
-    const timings = state.turnTimings[threadId] ?? {};
-    const statuses = new Map(
-      (state.turns[threadId] ?? []).map((turn) => [turn.id, turn.status]),
-    );
-    const present = new Set(
-      state.items
-        .filter((item) =>
-          ["completed", "failed", "interrupted"].includes(
-            timings[item.turnId]?.status ?? statuses.get(item.turnId),
-          ),
-        )
-        .flatMap(backgroundNoticeKeys),
-    );
-    const missing = new Set(noticeKeys.filter((id) => !present.has(id)));
-    if (!missing.size) return noticeKeys;
-    const page = await rpc("thread/turns/list", {
-      threadId,
-      itemsView: "full",
-      limit: 10,
-    });
-    if (!current()) return [];
-    const finishedTurns = page.data.filter(
-      (turn) =>
-        turn.status !== "inProgress" &&
-        (turn.items || []).some((item) =>
-          backgroundNoticeKeys(item).some((id) => missing.has(id)),
-        ),
-    );
-    if (finishedTurns.length) {
-      await loadHistory(epoch);
-      if (!current()) return [];
-      records.recordTurnTimings(threadId, finishedTurns);
-    }
-    const finished = finishedTurns.flatMap((turn) =>
-      (turn.items || []).flatMap(backgroundNoticeKeys),
-    );
-    return noticeKeys.filter((id) => present.has(id) || finished.includes(id));
-  }
+  const refreshBackgroundResults = createBackgroundHistoryReader({
+    get,
+    rpc,
+    records,
+    opening: () => opening,
+    historyRevision: () => historyRevision,
+    getConnectionRevision,
+    loadHistory,
+  });
   async function ensureThread(delegationMode = get().delegationMode) {
     if (get().current) return get().current;
     const epoch = opening;
@@ -483,7 +453,10 @@ export function createThreadNavigation({
     return r.thread;
   }
   return {
-    invalidateHistory: () => historyRevision++,
+    invalidateHistory() {
+      historyRevision++;
+      cache?.invalidate(get().current?.id);
+    },
     setProjectDirectory,
     newChat,
     openThread,

@@ -18,6 +18,7 @@ export function createThreadCatalog({
   rpc,
   records,
   navigation,
+  cache,
   report,
   notice,
 }) {
@@ -217,6 +218,7 @@ export function createThreadCatalog({
     loadThreads().catch(() => {});
   }
   function forgetThread(id) {
+    cache?.invalidate(id);
     records.forget(id);
     pendingForks = pendingForks.filter((value) => value !== id);
     persist("cx-pending-forks", pendingForks);

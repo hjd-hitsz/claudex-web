@@ -1,3 +1,5 @@
+import { historyIsIdle, readCachedPrefix } from "./history-load-cache.js";
+import { settledHistoryLength } from "../domain/history-prefix.js";
 import { readThreadHistory } from "../domain/thread-history.js";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
 
@@ -37,10 +39,17 @@ export function historyPageReader({ rpc, get, set, current, firstPage }) {
   };
 }
 
-export function prefetchThreadItems(rpc, threadId, get, turnRevisions) {
+export function prefetchThreadItems(
+  rpc,
+  threadId,
+  get,
+  turnRevisions,
+  cache,
+  forceHistory,
+) {
   const revision = turnRevisions.get(threadId);
   const unchanged = () =>
-    !get().active?.[threadId] && turnRevisions.get(threadId) === revision;
+    historyIsIdle(get(), threadId) && turnRevisions.get(threadId) === revision;
   if (!unchanged()) return;
   const params = {
     threadId,
@@ -48,17 +57,23 @@ export function prefetchThreadItems(rpc, threadId, get, turnRevisions) {
     sortDirection: "desc",
   };
   const fetch = () => readHistoryPage(rpc, "thread/items/list", params);
-  const response = Promise.resolve()
-    .then(fetch)
+  const snapshot = cache?.snapshot(threadId);
+  const response = Promise.resolve(snapshot)
+    .then((handle) =>
+      handle?.ticket.entry && !forceHistory ? undefined : fetch(),
+    )
     .then(
       (page) => () => page,
       (error) => () => {
         throw error;
       },
     );
-  return async () => {
-    const result = await response;
-    return unchanged() ? result() : fetch();
+  return {
+    snapshot,
+    firstPage: async () => {
+      const result = await response;
+      return (unchanged() && result()) || fetch();
+    },
   };
 }
 
@@ -70,25 +85,30 @@ export function createThreadHistoryLoader({
   getConnectionRevision,
   historyRevision,
   opening,
+  records,
+  cache,
 }) {
   return async function loadHistory(
     epoch = opening(),
-    { onFirstPage, firstPage } = {},
+    { onFirstPage, prepared, forceHistory } = {},
   ) {
     if (!get().current) return;
     const id = get().current.id;
     const connection = transport.connection;
     const revision = getConnectionRevision();
     const history = historyRevision();
+    const turnRevision = records?.turnRevisions.get(id);
+    const username = get().auth?.username;
     const previous = new Map(get().items.map((item) => [item.id, item]));
     const current = () =>
+      username === get().auth?.username &&
       history === historyRevision() &&
       epoch === opening() &&
       get().current?.id === id &&
       connection === transport.connection &&
       revision === getConnectionRevision() &&
       get().connected;
-    function apply(history, complete = false) {
+    function apply(history, complete = false, replace = false) {
       if (!current()) return;
       const map = new Map(history.map((item) => [item.id, item]));
       const compactedTurns = new Set(
@@ -106,7 +126,12 @@ export function createThreadHistoryLoader({
           compactedTurns.has(item.turnId);
         if (
           previous.get(item.id) !== item ||
-          (!map.has(item.id) && !unconfirmedAgent)
+          (!map.has(item.id) &&
+            !unconfirmedAgent &&
+            (!replace ||
+              item.streaming ||
+              item.optimistic ||
+              item.type === "userInputRequest"))
         )
           map.set(item.id, item);
       }
@@ -115,26 +140,80 @@ export function createThreadHistoryLoader({
       for (const item of history)
         if (map.get(item.id) === item) previous.set(item.id, item);
     }
-    const readPage = historyPageReader({ rpc, get, set, current, firstPage });
+    const idle = () =>
+      current() &&
+      historyIsIdle(get(), id) &&
+      records?.turnRevisions.get(id) === turnRevision;
+    const pendingCache = prepared?.snapshot || cache?.snapshot(id);
+    const handle = pendingCache && (await pendingCache);
+    if (!current()) return;
+    let streaming = false;
+    const read = async (method, params) => {
+      const page = await rpc(method, params);
+      streaming ||= Boolean(page.streamingMessages?.length);
+      return page;
+    };
+    const readPage = historyPageReader({ rpc: read, get, set, current });
+    const cached =
+      handle?.ticket.entry &&
+      !forceHistory &&
+      idle() &&
+      (await readCachedPrefix(readPage, id, handle, idle));
+    if (!current()) return;
+    const firstPage =
+      cached?.firstPage && handle.valid()
+        ? () => cached.firstPage
+        : prepared?.firstPage;
+    const fullPage = historyPageReader({
+      rpc: read,
+      get,
+      set,
+      current,
+      firstPage:
+        firstPage &&
+        (async () => {
+          const page = await firstPage();
+          streaming ||= Boolean(page.streamingMessages?.length);
+          return page;
+        }),
+    });
+    const reveal =
+      onFirstPage &&
+      ((items) => {
+        if (!current()) return;
+        apply(items);
+        onFirstPage();
+      });
+    const full = () =>
+      readThreadHistory(fullPage, id, {
+        current,
+        onFirstPage: reveal,
+      });
     const delegated =
       get().nativeDelegation && resourceTarget(id).backendId !== "agy"
         ? rpc("lan/delegation/tasks", { threadId: id }).then(
             ({ items }) => items,
           )
         : Promise.resolve([]);
-    const [loaded, delegations] = await Promise.all([
-      readThreadHistory(readPage, id, {
-        current,
-        ...(onFirstPage && {
-          onFirstPage: (items) => {
-            if (!current()) return;
-            apply(items);
-            onFirstPage();
-          },
-        }),
-      }),
+    const matched = cached?.items && !streaming && idle() && handle.valid();
+    if (matched) reveal?.(cached.items);
+    let [loaded, delegations] = await Promise.all([
+      matched ? cached.items : full(),
       delegated,
     ]);
-    apply([...loaded, ...delegations], true);
+    const invalidated = matched && handle && !handle.valid();
+    if (invalidated && current()) loaded = await full();
+    apply(
+      [...loaded, ...delegations],
+      true,
+      invalidated || (Boolean(handle?.ticket.entry) && !matched && idle()),
+    );
+    if (handle && idle() && !streaming) {
+      const length = settledHistoryLength(loaded, get().turnTimings?.[id]);
+      const savedLength = matched ? loaded.length - cached.added : 0;
+      if (!matched) void handle.save(loaded.slice(0, length), idle);
+      else if (matched && length > savedLength)
+        void handle.save(loaded.slice(0, length), idle, length - savedLength);
+    }
   };
 }

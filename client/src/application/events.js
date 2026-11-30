@@ -13,6 +13,7 @@ export function createEvents({
   set,
   records,
   catalog,
+  cache,
   messages,
   account,
   report,
@@ -59,6 +60,15 @@ export function createEvents({
       account.handle({ method, params: p });
       return;
     }
+    if (
+      ["lan/compaction", "thread/compacted", "thread/reverted"].includes(
+        method,
+      ) ||
+      (method === "item/completed" && p.item?.type === "contextCompaction") ||
+      (method === "turn/completed" &&
+        ["failed", "interrupted"].includes(p.turn.status))
+    )
+      cache?.invalidate(p.threadId);
     if (method === "lan/compaction") {
       if (!records.deletedThreads.has(p.threadId))
         set({
@@ -70,6 +80,12 @@ export function createEvents({
         });
       return;
     }
+    // 迟到的开始通知不能把已结算的轮次重新设为进行中。
+    if (
+      method === "turn/started" &&
+      get().turnTimings[p.threadId]?.[p.turn.id]?.completedAt != null
+    )
+      return;
     if (method === "turn/started" || method === "turn/completed")
       records.turnRevisions.set(
         p.threadId,

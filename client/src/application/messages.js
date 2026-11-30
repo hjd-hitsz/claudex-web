@@ -25,6 +25,7 @@ export function createMessages({
   navigation,
   catalog,
   records,
+  cache,
   models,
   feedback,
 }) {
@@ -321,8 +322,10 @@ export function createMessages({
   }
   async function stop() {
     const id = get().current?.id;
-    if (id && get().active[id])
-      await rpc("turn/interrupt", { threadId: id, turnId: get().active[id] });
+    const turnId = get().active[id];
+    if (!id || !turnId) return;
+    cache?.invalidate(id);
+    await rpc("turn/interrupt", { threadId: id, turnId });
   }
   async function review() {
     if (isCompacting(get().compactions[get().current?.id]))

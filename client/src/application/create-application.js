@@ -7,6 +7,7 @@ import { isP2pPage } from "../infrastructure/p2p-access.js";
 import { createP2pSocket } from "../infrastructure/p2p-socket.js";
 import { createModelPreferences } from "./models.js";
 import { createThreadRecords } from "./thread-records.js";
+import { createHistoryLoadCache } from "./history-load-cache.js";
 import { createThreadNavigation } from "./thread-navigation.js";
 import { createThreadCatalog } from "./thread-catalog.js";
 import { createMessages } from "./messages.js";
@@ -195,6 +196,10 @@ export function createApplication() {
     onSelectionChanged: () => account.handle({ method: "account/updated" }),
   });
   const records = createThreadRecords({ get, set, rpc });
+  const cache = createHistoryLoadCache(
+    get,
+    p2p ? () => session.p2pToken : undefined,
+  );
   const navigation = createThreadNavigation({
     get,
     set,
@@ -202,6 +207,7 @@ export function createApplication() {
     transport,
     models,
     records,
+    cache,
     getConnectionRevision: () => connection.revision,
     activateBackend: backends.activateBackend,
     selectProvider: backends.selectProvider,
@@ -213,6 +219,7 @@ export function createApplication() {
     rpc,
     records,
     navigation,
+    cache,
     report,
     notice,
   });
@@ -239,6 +246,7 @@ export function createApplication() {
     navigation,
     catalog,
     records,
+    cache,
     models,
     feedback,
   });
@@ -247,6 +255,7 @@ export function createApplication() {
     get,
     set,
     rpc,
+    cache,
     transport,
     navigation,
     records,
@@ -269,6 +278,7 @@ export function createApplication() {
     set,
     records,
     catalog,
+    cache,
     messages,
     account,
     report,

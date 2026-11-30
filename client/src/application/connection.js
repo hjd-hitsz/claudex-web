@@ -28,6 +28,9 @@ export function createConnection({
   activateBackend = async () => {},
   getSession,
 }) {
+  let restoringReload =
+    globalThis.performance?.getEntriesByType?.("navigation")[0]?.type ===
+    "reload";
   let bootRevision = 0,
     initialized = false,
     projectModelsSupported = false,
@@ -309,9 +312,14 @@ export function createConnection({
             navigation.loadHistory(epoch),
             navigation.refreshThreadAccess({ background: true }),
           ]);
-        else if (id)
-          await navigation.openThread(id, { refreshMetadata: !metadata });
-        else if (!get().current) {
+        else if (id) {
+          await navigation.openThread(id, {
+            refreshMetadata: !metadata,
+            forceHistory: restoringReload,
+          });
+          if (get().threadAccess?.status !== "loadError")
+            restoringReload = false;
+        } else if (!get().current) {
           await metadata;
           if (!current() || epoch !== navigation.opening || get().busy) return;
           set({ draft: readNewDraft() });

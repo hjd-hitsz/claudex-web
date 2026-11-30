@@ -10,6 +10,7 @@ export function createCompaction({
   rpc,
   transport,
   navigation,
+  cache,
   records,
   hasTracking,
 }) {
@@ -24,6 +25,7 @@ export function createCompaction({
     const t = get().current || (await navigation.ensureThread());
     if (isCompacting(get().compactions[t.id]))
       throw new Error("正在整理上下文，完成后可继续发送。");
+    cache?.invalidate(t.id);
     const entry = {
       id: uid(),
       status: "starting",

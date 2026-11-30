@@ -1,4 +1,4 @@
-import { saved, persist } from "./storage.js";
+import { saved, persist, browserIndexedDB } from "./storage.js";
 import { claimCompletion } from "./notification-claims.js";
 import { isP2pPage } from "./p2p-access.js";
 
@@ -10,7 +10,7 @@ export function createBrowserNotifications() {
       globalThis.isSecureContext &&
       window.Notification &&
       navigator.serviceWorker &&
-      window.indexedDB,
+      browserIndexedDB(window),
     );
     return {
       supported,
