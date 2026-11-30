@@ -146,10 +146,11 @@ try {
     await second.bringToFront();
     await Promise.all(
       [page, second].map((target) =>
-        target.evaluate(() => {
+        target.evaluate((deferBeta) => {
+          if (deferBeta) completionFixture.background.beta = true;
           completionFixture.start("alpha", "one");
           completionFixture.start("beta", "two");
-        }),
+        }, !before),
       ),
     );
     await Promise.all(
@@ -160,6 +161,27 @@ try {
         }),
       ),
     );
+    if (!before) {
+      await waitCount(1);
+      const waiting = await notifications(page);
+      assert.deepEqual(
+        waiting.map((n) => n.data.threadId),
+        ["alpha"],
+      );
+      assert.equal(
+        await worker.evaluate(() => self.notificationCalls.length),
+        1,
+      );
+      await Promise.all(
+        [page, second].map((target) =>
+          target.evaluate(() => delete completionFixture.background.beta),
+        ),
+      );
+      evidence.push({
+        scenario: "后台终端仍在运行时，两个标签页都暂缓提醒该对话",
+        waiting,
+      });
+    }
     const actual = await waitCount(2);
     assert.deepEqual(
       actual.map((n) => n.title).sort(),

@@ -1,6 +1,8 @@
 import { titleOf } from "../domain/format.js";
 import { createBrowserNotifications } from "../infrastructure/notifications.js";
 
+const completionCheckInterval = 1500;
+
 export function createNotifications({
   get,
   set,
@@ -12,17 +14,27 @@ export function createNotifications({
   let revision = 0;
   let preferenceRevision = 0;
   let pendingTarget;
+  const pending = new Map();
+  function discard(threadId) {
+    clearTimeout(pending.get(threadId)?.timer);
+    pending.delete(threadId);
+  }
+  function clearCompletions() {
+    for (const threadId of pending.keys()) discard(threadId);
+  }
   function refresh() {
     const status = browser.status();
     const previous = get().notifications;
     if (Object.keys(status).some((key) => previous?.[key] !== status[key])) {
       revision++;
+      clearCompletions();
       set({ notifications: { ...status, error: "" } });
     }
   }
   async function setEnabled(enabled) {
     const request = ++preferenceRevision;
     revision++;
+    clearCompletions();
     try {
       if (enabled) await browser.enable();
       else browser.disable();
@@ -49,13 +61,25 @@ export function createNotifications({
       !turn.id
     )
       return;
+    if (pending.get(threadId)?.turnId === turn.id) return;
+    discard(threadId);
+    const candidate = { turnId: turn.id, username, timer: undefined };
+    pending.set(threadId, candidate);
     const request = revision;
     const current = () =>
       request === revision &&
+      pending.get(threadId) === candidate &&
       get().auth?.authenticated &&
       get().auth.username === username &&
+      !get().active[threadId] &&
       browser.status().enabled &&
       browser.status().permission === "granted";
+    const reportFailure = (error) => {
+      if (current())
+        set({
+          notifications: { ...get().notifications, error: error.message },
+        });
+    };
     let thread =
       state.threads.find((entry) => entry.id === threadId) ||
       (state.current?.id === threadId ? state.current : null);
@@ -63,19 +87,60 @@ export function createNotifications({
       if (!thread)
         thread = (await rpc("thread/read", { threadId, includeTurns: false }))
           .thread;
-      if (!current() || thread?.source?.subAgent) return;
-      await browser.show({
-        key: JSON.stringify([username, threadId, turn.id]),
-        title: titleOf(thread),
-        threadId,
-        username,
-        current,
-      });
+      if (current() && !thread?.source?.subAgent) return check();
     } catch (error) {
-      if (current())
-        set({
-          notifications: { ...get().notifications, error: error.message },
+      reportFailure(error);
+    }
+    if (pending.get(threadId) === candidate) discard(threadId);
+
+    async function check() {
+      if (!current()) {
+        if (pending.get(threadId) === candidate) discard(threadId);
+        return;
+      }
+      let idle = false;
+      if (get().connected) {
+        try {
+          const { activities, complete } = await rpc(
+            "lan/conversations/activity",
+          );
+          if (complete === true && Array.isArray(activities)) {
+            const activity = activities.find(
+              (item) => item.threadId === threadId,
+            );
+            idle =
+              get().connected &&
+              !activity?.background &&
+              !activity?.delegating &&
+              !activity?.turnId &&
+              !activity?.generating &&
+              activity?.status !== "unknown";
+          }
+        } catch {
+          // A failed read leaves the terminal state unknown until the next check.
+        }
+      }
+      if (!current()) {
+        if (pending.get(threadId) === candidate) discard(threadId);
+        return;
+      }
+      if (!idle) {
+        candidate.timer = setTimeout(check, completionCheckInterval);
+        return;
+      }
+      try {
+        await browser.show({
+          key: JSON.stringify([username, threadId, turn.id]),
+          title: titleOf(thread),
+          threadId,
+          username,
+          current,
         });
+      } catch (error) {
+        reportFailure(error);
+      } finally {
+        if (pending.get(threadId) === candidate) discard(threadId);
+      }
     }
   }
   function openPending() {
@@ -102,7 +167,17 @@ export function createNotifications({
       });
     };
     refresh();
-    const unsubscribe = subscribe(scheduleOpen);
+    const unsubscribe = subscribe(() => {
+      const { active, auth } = get();
+      for (const [threadId, candidate] of pending)
+        if (
+          !auth?.authenticated ||
+          auth.username !== candidate.username ||
+          active[threadId]
+        )
+          discard(threadId);
+      scheduleOpen();
+    });
     const unlisten = browser.listen({
       refresh,
       open: (target) => {
@@ -115,9 +190,10 @@ export function createNotifications({
       revision++;
       preferenceRevision++;
       pendingTarget = null;
+      clearCompletions();
       unsubscribe();
       unlisten();
     };
   }
-  return { completed, setEnabled, start };
+  return { completed, discard, setEnabled, start };
 }

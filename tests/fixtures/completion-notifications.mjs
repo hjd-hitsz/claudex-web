@@ -9,6 +9,7 @@ export function completionFixture() {
     threads,
     turns,
     active,
+    background: {},
     emit(method, params) {
       fixture.socket.onmessage({ data: JSON.stringify({ method, params }) });
     },
@@ -58,6 +59,17 @@ export function completionFixture() {
       if (method === "thread/turns/list")
         result = { data: turns[params.threadId] || [] };
       if (method === "thread/items/list") result = { data: [] };
+      if (method === "lan/conversations/activity")
+        result = {
+          complete: true,
+          activities: threads.flatMap(({ id: threadId }) => {
+            const turnId = active[threadId];
+            const background = Boolean(fixture.background[threadId]);
+            return background || turnId
+              ? [{ threadId, turnId, background, generating: Boolean(turnId) }]
+              : [];
+          }),
+        };
       setTimeout(
         () => this.onmessage({ data: JSON.stringify({ id, result }) }),
         0,

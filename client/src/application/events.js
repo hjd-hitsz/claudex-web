@@ -92,6 +92,7 @@ export function createEvents({
         (records.turnRevisions.get(p.threadId) || 0) + 1,
       );
     if (method === "thread/reverted") {
+      notifications?.discard?.(p.threadId);
       if (p.resetContext) {
         const compactions = { ...get().compactions };
         delete compactions[p.threadId];
@@ -105,6 +106,7 @@ export function createEvents({
       return;
     }
     if (method === "thread/deleted") {
+      notifications?.discard?.(p.threadId);
       catalog.forgetThread(p.threadId);
       return;
     }
@@ -118,6 +120,7 @@ export function createEvents({
       return;
     }
     if (method === "thread/archived") {
+      notifications?.discard?.(p.threadId);
       catalog.syncArchivedThread(p.threadId);
       return;
     }
@@ -208,8 +211,6 @@ export function createEvents({
       const observedTurn = get().active[p.threadId] === p.turn.id;
       account.refreshUsage();
       const entry = get().compactions[p.threadId];
-      if (observedTurn && !isCompacting(entry))
-        notifications?.completed(p.threadId, p.turn);
       if (isCompacting(entry) && entry.turnId === p.turn.id)
         set({
           compactions: {
@@ -253,6 +254,8 @@ export function createEvents({
         active,
         unreadCompletions,
       });
+      if (observedTurn && !isCompacting(entry))
+        notifications?.completed(p.threadId, p.turn);
       if (get().current?.id === p.threadId) {
         if (p.turn.status === "interrupted") notice("任务已停止");
         const previous = get().turns[p.threadId] || [];
