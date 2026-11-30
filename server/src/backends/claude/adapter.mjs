@@ -6,9 +6,8 @@ import { createClaudeCatalogue } from "./catalogue.mjs";
 import { createClaudeSessions } from "./sessions.mjs";
 import { createProductMethods } from "../../bridge/product-methods.mjs";
 import { assertConversationOperation } from "../../bridge/conversation-policy.mjs";
-import { join } from "node:path";
 import { claudeCapabilities } from "../../../../shared/backend-capabilities.mjs";
-import { createStorage } from "../storage.mjs";
+import { createClaudeSessionIndex } from "./session-index.mjs";
 import { createSessionReader, page } from "./history.mjs";
 import { createClaudeRuntime } from "./runtime.mjs";
 import { createCompactions } from "../../compaction.mjs";
@@ -27,13 +26,8 @@ export function createClaudeAdapter({
   readSecretaryRole,
   readLegacyDelegationMode,
   callConversationTool,
+  storage = createClaudeSessionIndex(backend.stateDir),
 }) {
-  const storage = createStorage(
-    join(backend.stateDir, "claudex-web-index.json"),
-    {
-      sessions: {},
-    },
-  );
   const readSession = createSessionReader(backend);
   const questions = new Map();
   const compactions = createCompactions(broadcast);

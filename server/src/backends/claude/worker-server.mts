@@ -4,6 +4,7 @@ import { mkdir, readFile, chmod, lstat, unlink } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { writePrivateFile } from "../../private-file.mjs";
 import { createClaudeAdapter } from "./adapter.mjs";
+import { createClaudeSessionIndex } from "./session-index.mjs";
 import { createBackendConfiguration } from "../configuration.mjs";
 import { resolveNativeSecretaryRole } from "../delegation/settings.mjs";
 import { createDelegationModeReader } from "../delegation/mode-storage.mjs";
@@ -36,6 +37,7 @@ process.umask(0o077);
 await mkdir(dataDir, { recursive: true, mode: 0o700 });
 await prepareWorkerDirectory(dirname(socketPath));
 const optionsPath = join(dataDir, "worker-options.json");
+const storage = createClaudeSessionIndex(dataDir);
 type WorkerSocket = Socket & {
   initialized?: boolean;
   conversationTools?: boolean;
@@ -58,20 +60,15 @@ let closing = false;
 let inflight = 0;
 let stopping = false;
 async function currentState(): Promise<WorkerState> {
-  let sessions: Record<
-    string,
-    {
-      backgroundTasks?: Record<string, { status: string }>;
-      queue?: unknown[];
-    }
-  > = {};
-  try {
-    sessions = JSON.parse(
-      await readFile(join(dataDir, "claudex-web-index.json"), "utf8"),
-    ).sessions;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+  const { sessions } = (await storage.read()) as {
+    sessions: Record<
+      string,
+      {
+        backgroundTasks?: Record<string, { status: string }>;
+        queue?: unknown[];
+      }
+    >;
+  };
   if (!adapter) throw new Error("Claude IPC 尚未初始化");
   const state = adapter.state();
   return {
@@ -148,6 +145,7 @@ async function initialize(value: WorkerOptions) {
     const providers = createProviders(configuration);
     adapter = createClaudeAdapter({
       ...value,
+      storage,
       providers,
       readLegacyDelegationMode: (threadId: string) =>
         readDelegationMode(value.backend, threadId),

@@ -127,7 +127,7 @@ export function createClaudeSessions({
                 id: peer.sourceMessageId ?? item.id,
                 threadId: peer.from.threadId,
               })
-            : item;
+            : { ...item };
         }),
       }));
     if (savedOnly.length) {
@@ -139,7 +139,7 @@ export function createClaudeSessions({
     for (const item of Object.values(s.extraItems || {})) {
       const turn = byId.get(item.turnId);
       if (turn && !turn.items.some((i) => i.id === item.id))
-        turn.items.push(item);
+        turn.items.push({ ...item });
     }
     if (s.initialized) {
       removeUnboundCompactionAgents(
@@ -315,12 +315,17 @@ export function createClaudeSessions({
       await storage.update((data) => {
         const current = data.sessions[p.threadId];
         if (!current || current.deleted) throw new Error("对话不存在");
-        data.sessions[p.threadId] = {
-          ...current,
-          delegationMode: false,
-          secretaryHistoryVersion: undefined,
+        return {
+          ...data,
+          sessions: {
+            ...data.sessions,
+            [p.threadId]: {
+              ...current,
+              delegationMode: false,
+              secretaryHistoryVersion: undefined,
+            },
+          },
         };
-        return data;
       });
       return { delegationMode: p.delegationMode };
     }

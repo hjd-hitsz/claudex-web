@@ -373,7 +373,10 @@ export function historyTurns(
     if (message.type === "assistant" && notifications.length) {
       // The transcript can expose a wake-up before the worker saves its turn.
       if (anchorId || !turn.items.some(({ phase }) => phase === "final_answer"))
-        (turn.backgroundTriggers ||= []).push(...notifications);
+        turn.backgroundTriggers = [
+          ...(turn.backgroundTriggers || []),
+          ...notifications,
+        ];
       notifications = [];
     }
     if (
