@@ -78,6 +78,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 100));
     result = await catalogue.read({ cwd });
   }
+  result.plugins = await catalogue.readPlugins({ cwd });
   assert(result.models.length > 0);
   assert(result.commands.length > 0);
   assert(result.agents.length > 0);

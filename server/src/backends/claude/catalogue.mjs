@@ -1,6 +1,5 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
+import { spawn } from "node:child_process";
 import { basename, resolve } from "node:path";
 import {
   providerRuntimeEnvironment,
@@ -9,6 +8,7 @@ import {
 import { claudeAccountIdentity } from "./account.mjs";
 import { networkProxyEnvironment } from "../network-proxy.mjs";
 import { claudeQuerySettings } from "./query-settings.mjs";
+import { createClaudePluginCatalogue } from "./plugin-catalogue.mjs";
 
 export function modelRecord(model, providerId = "") {
   return {
@@ -36,6 +36,7 @@ export function createClaudeCatalogue({
 }) {
   const pending = new Map();
   const owned = new Map();
+  const plugins = createClaudePluginCatalogue(backend);
   function dispose(key) {
     const entry = owned.get(key);
     if (!entry) return;
@@ -118,13 +119,13 @@ export function createClaudeCatalogue({
     }
     if (!live && !existing)
       await native.request({ subtype: "file_suggestions", query: "" });
-    return { native, live, env };
+    return { native, live };
   }
   async function collect(cwd, provider, key, threadId) {
-    const { native, live, env } = await acquire(cwd, provider, key, threadId);
+    const { native, live } = await acquire(cwd, provider, key, threadId);
     try {
-      const [initialization, models, commands, agents, mcp, pluginsResult] =
-        await Promise.all([
+      const [initialization, models, commands, agents, mcp] = await Promise.all(
+        [
           native.initializationResult(),
           native
             .request({ subtype: "list_models" })
@@ -132,15 +133,8 @@ export function createClaudeCatalogue({
           native.supportedCommands(),
           native.supportedAgents(),
           native.mcpServerStatus(),
-          promisify(execFile)(
-            backend.executable,
-            [...(backend.args || []), "plugin", "list", "--json"],
-            { cwd, env, timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
-          ),
-        ]);
-      const plugins = JSON.parse(pluginsResult.stdout);
-      if (!Array.isArray(plugins))
-        throw new Error("Claude Code 插件目录格式无效");
+        ],
+      );
       const records = provider
         ? provider.models.map((value) => {
             const metadata = {
@@ -181,12 +175,6 @@ export function createClaudeCatalogue({
             (tools || []).map((tool) => [tool.name, tool]),
           ),
         })),
-        plugins: plugins.map((plugin) => ({
-          ...plugin,
-          id: plugin.id || plugin.name,
-          name: plugin.name || plugin.id,
-          enabled: plugin.enabled === true,
-        })),
       };
     } catch (error) {
       if (!live) dispose(key);
@@ -223,6 +211,15 @@ export function createClaudeCatalogue({
   }
   return {
     read,
+    async readPlugins({ cwd, providerId, version, refresh }) {
+      if (!cwd) throw new Error("读取 Claude Code 插件需要当前工作目录");
+      return plugins.read({
+        cwd: resolve(cwd),
+        provider: await providers.get(backend.id, providerId),
+        version,
+        refresh,
+      });
+    },
     fileSuggestions,
     async subscriptionModels(cwd) {
       const native = await nativeFor({ cwd });
@@ -276,9 +273,14 @@ export function createClaudeCatalogue({
       return (await (await nativeFor(context)).reloadSkills()).skills;
     },
     async reloadPlugins(context) {
-      return (await nativeFor(context)).reloadPlugins();
+      try {
+        return await (await nativeFor(context)).reloadPlugins();
+      } finally {
+        plugins.invalidate();
+      }
     },
     close() {
+      plugins.invalidate();
       for (const key of owned.keys()) dispose(key);
     },
   };

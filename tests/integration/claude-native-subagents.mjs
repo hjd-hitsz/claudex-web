@@ -101,7 +101,8 @@ try {
     }),
   );
   const turns = historyTurns(records);
-  const agents = await recoverAgents({ id, cwd }, turns, readSession, ids);
+  const history = await readSession("getSessionHistory", id, { dir: cwd });
+  const agents = recoverAgents({ id, cwd }, turns, history.agents);
   const key = `agent/${id}/${ids[0]}`;
   assert.equal(agents[key].toolUseId, toolId);
   assert.match(agents[key].prompt, /CHILD_NATIVE_TASK_PROOF/);

@@ -1,6 +1,7 @@
 import {
   enrichSessionMessages,
   readNativeGoalStatus,
+  readSessionHistory,
   readSessionTranscript,
 } from "./native-records.mjs";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
@@ -15,6 +16,7 @@ try {
     ![
       "listSessions",
       "getSessionMessages",
+      "getSessionHistory",
       "forkSession",
       "renameSession",
       "deleteSession",
@@ -30,6 +32,8 @@ try {
     result = await projectSecretaryHistory(...args);
   else if (operation === "getNativeGoalStatus")
     result = await readNativeGoalStatus(...args);
+  else if (operation === "getSessionHistory")
+    result = await readSessionHistory(...args);
   else if (
     operation === "getSessionMessages" &&
     args[1]?.includeCompactedHistory

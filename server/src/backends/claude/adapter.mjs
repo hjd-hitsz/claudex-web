@@ -236,18 +236,23 @@ export function createClaudeAdapter({
     ) {
       const context = p.threadId ? await session(p.threadId) : p;
       const cwd = context.cwd || config.defaultCwd;
-      const data = await catalogue.read({
+      const directory = {
         cwd,
         providerId: p.providerId ?? context.providerId ?? "",
         threadId: p.threadId,
-      });
+      };
+      if (method === "plugin/installed") {
+        const plugins = await catalogue.readPlugins({
+          ...directory,
+          version,
+          refresh: p.refresh === true,
+        });
+        return { marketplaces: [{ name: "Claude Code", plugins }] };
+      }
+      const data = await catalogue.read(directory);
       if (method === "model/list")
         return { data: data.models, nextCursor: null };
       if (method === "mcpServerStatus/list") return page(data.mcp, p);
-      if (method === "plugin/installed")
-        return {
-          marketplaces: [{ name: "Claude Code", plugins: data.plugins }],
-        };
       const directories = await Promise.all(
         (p.cwds || [cwd]).map(async (directory) => ({
           cwd: directory,

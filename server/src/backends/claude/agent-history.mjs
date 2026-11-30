@@ -15,17 +15,11 @@ export function removeUnboundCompactionAgents(records, agents, nativeIds) {
   }
 }
 
-export async function recoverAgents(parent, records, readSession, ids) {
+export function recoverAgents(parent, records, transcripts) {
   const nativeId = parent.nativeSessionId || parent.id;
   const agents = { ...parent.agents };
-  for (const agentId of ids) {
+  for (const [agentId, messages] of transcripts) {
     const id = `agent/${parent.id}/${agentId}`;
-    const messages = await readSession(
-      "getSubagentMessages",
-      nativeId,
-      agentId,
-      { dir: parent.historySearchAll ? undefined : parent.cwd },
-    );
     if (!messages.length) continue;
     const toolId = messages[0].parent_tool_use_id;
     const turn = records.find((record) =>

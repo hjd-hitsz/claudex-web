@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Blocks, RefreshCw, TerminalSquare } from "lucide-react";
 import { useStore, rpc } from "../store.js";
 import { currentBackendId } from "../domain/backends.js";
@@ -17,9 +17,12 @@ export function PluginsDialog() {
   const backendId = currentBackendId(s);
   const [resource, update] = useState({ data: null, error: "", loading: true });
   const [attempt, retry] = useState(0);
+  const lastAttempt = useRef(attempt);
   useEffect(() => {
     let cancelled = false,
-      timer;
+      timer,
+      refresh = backendId === "claude" && attempt !== lastAttempt.current;
+    lastAttempt.current = attempt;
     const params = {
       backendId,
       cwd: s.cwd,
@@ -29,8 +32,10 @@ export function PluginsDialog() {
     update({ data: null, error: "", loading: true });
     async function read() {
       try {
+        const pluginParams = refresh ? { ...params, refresh: true } : params;
+        refresh = false;
         const [plugins, mcp] = await Promise.all([
-          rpc("plugin/installed", params),
+          rpc("plugin/installed", pluginParams),
           (async () => {
             const data = [];
             let status;

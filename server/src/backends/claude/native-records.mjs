@@ -1,11 +1,13 @@
 import {
   getSessionMessages,
+  getSubagentMessages,
   importSessionToStore,
   InMemorySessionStore,
+  listSubagents,
 } from "@anthropic-ai/claude-agent-sdk";
 
 // SDK 负责记录发现、解析及消息链选择；临时原生快照补回 SessionMessage 省略的生命周期字段。
-export async function nativeTranscripts(operation, args) {
+async function importTranscripts(sessionId, options, includeSubagents) {
   const store = new InMemorySessionStore();
   const keys = new Map();
   const append = store.append.bind(store);
@@ -13,19 +15,35 @@ export async function nativeTranscripts(operation, args) {
     keys.set(JSON.stringify(key), key);
     return append(key, entries);
   };
-  const subagent = operation === "getSubagentMessages";
-  await importSessionToStore(args[0], store, {
-    ...args[subagent ? 2 : 1],
-    includeSubagents: subagent,
+  await importSessionToStore(sessionId, store, {
+    ...options,
+    includeSubagents,
   });
-  const selected = [...keys.values()].filter((key) =>
+  return { store, keys: [...keys.values()] };
+}
+
+function requireTranscript(keys) {
+  if (!keys.length)
+    throw new Error("Claude 原生会话记录不存在，请刷新历史后重试");
+  return keys;
+}
+
+export async function nativeTranscripts(operation, args) {
+  const subagent = operation === "getSubagentMessages";
+  const { store, keys } = await importTranscripts(
+    args[0],
+    args[subagent ? 2 : 1],
+    subagent,
+  );
+  const selected = keys.filter((key) =>
     subagent
       ? key.subpath?.split("/").at(-1) === `agent-${args[1]}`
       : !key.subpath,
   );
-  if (!selected.length)
-    throw new Error("Claude 原生会话记录不存在，请刷新历史后重试");
-  return selected.map((key) => ({ key, entries: store.getEntries(key) }));
+  return requireTranscript(selected).map((key) => ({
+    key,
+    entries: store.getEntries(key),
+  }));
 }
 
 function byUuid(entries) {
@@ -51,6 +69,36 @@ export async function readSessionTranscript(sessionId, options) {
     sessionId,
     options,
   ]);
+  return projectSessionTranscript(sessionId, options, key, entries);
+}
+
+export async function readSessionHistory(sessionId, options) {
+  const { store, keys } = await importTranscripts(sessionId, options, true);
+  const [main] = requireTranscript(keys.filter((key) => !key.subpath));
+  const messages = await projectSessionTranscript(
+    sessionId,
+    options,
+    main,
+    store.getEntries(main),
+  );
+  const agentEntries = new Map();
+  for (const key of keys) {
+    const name = key.subpath?.split("/").at(-1);
+    if (!name?.startsWith("agent-")) continue;
+    const id = name.slice("agent-".length);
+    if (!agentEntries.has(id)) agentEntries.set(id, []);
+    for (const entry of store.getEntries(key)) agentEntries.get(id).push(entry);
+  }
+  const subagentOptions = { dir: options.dir, sessionStore: store };
+  const agents = [];
+  for (const id of await listSubagents(sessionId, subagentOptions)) {
+    const records = await getSubagentMessages(sessionId, id, subagentOptions);
+    agents.push([id, enrich(byUuid(agentEntries.get(id)), records)]);
+  }
+  return { messages, agents };
+}
+
+async function projectSessionTranscript(sessionId, options, key, entries) {
   const raw = byUuid(entries);
   const transcript = new InMemorySessionStore();
   // 展示历史沿逻辑父节点跨越整理边界，保留片段沿原位置由 SDK 投影。

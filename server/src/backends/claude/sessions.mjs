@@ -107,13 +107,12 @@ export function createClaudeSessions({
           ),
         ),
       };
-    const nativeId = s.nativeSessionId || id;
-    const [messages, agentIds] = s.initialized
-      ? await Promise.all([
-          nativeMessages(s, dir),
-          readSession("listSubagents", nativeId, { dir }),
-        ])
-      : [[], []];
+    const { messages, agents: nativeAgents } = s.initialized
+      ? await readSession("getSessionHistory", s.nativeSessionId || id, {
+          dir,
+          includeSystemMessages: true,
+        })
+      : { messages: [], agents: [] };
     s = await session(id);
     const records = sessionHistoryTurns(messages, s);
     const byId = new Map(records.map((turn) => [turn.id, turn]));
@@ -143,12 +142,15 @@ export function createClaudeSessions({
         turn.items.push(item);
     }
     if (s.initialized) {
-      removeUnboundCompactionAgents(records, s.agents, agentIds);
-      const agents = await recoverAgents(
+      removeUnboundCompactionAgents(
+        records,
+        s.agents,
+        nativeAgents.map(([agentId]) => agentId),
+      );
+      const agents = recoverAgents(
         { ...s, running: runtime.running.has(s.id) },
         records,
-        readSession,
-        agentIds,
+        nativeAgents,
       );
       if (!isDeepStrictEqual(agents, s.agents || {}))
         await storage.update((data) => {

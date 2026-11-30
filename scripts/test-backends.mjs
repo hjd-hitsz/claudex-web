@@ -11,6 +11,7 @@ const directory = join(process.cwd(), ".cache", "backend-acceptance");
 await mkdir(directory, { recursive: true });
 const scripts = [
   "claude-session-history.mjs",
+  "claude-history-helper.mjs",
   "claude-message-provenance.mjs",
   "claude-native-fork-boundary.mjs",
   "claude-native-checkpoints.mjs",
@@ -20,6 +21,7 @@ const scripts = [
   "claude-native-goal-status.mjs",
   "claude-native-goals.mjs",
   "claude-catalogue.mjs",
+  "claude-plugin-catalogue.mjs",
   "claude-native-configuration.mjs",
   "claude-project-instructions.mjs",
   "claude-sdk.mjs",
