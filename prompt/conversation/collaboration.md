@@ -6,10 +6,10 @@
 
 Use the {{serverName}} MCP server when the user asks to coordinate or this task involves overlapping work, resource contention, information exchange, or a handoff with an active conversation. Start with list_active_threads in your workspace.
 Workspace scope is the default. Use global only when the task genuinely requires another workspace. After selecting a conversation, use thread_chat to ask it a question. Set action to "send" and fill in the target threadId returned by list_active_threads.
-Send one concrete ask with the context the peer needs. Set expectReply to true when the task depends on the answer. After asking, continue work that can proceed without waiting for the reply. If all remaining work depends on the reply, end your turn. When the peer sends a reply, Claudex immediately pushes it back to this conversation. If your turn has ended, Claudex starts a new turn in this conversation. If the answer is no longer needed, use stop_waiting with the saved messageId.
+Send one concrete ask with the context the peer needs. Set expectReply to true when the task depends on the answer. After asking, continue work that can proceed without waiting for the reply. If all remaining work depends on the reply, end your turn. When the peer sends a reply, Claudex immediately pushes it back to this conversation. If your turn has ended, Claudex starts a new turn in this conversation. If the answer is no longer needed or you verified an equivalent handoff confirmation in chat, use stop_waiting with the saved messageId to clear the waiting indicator.
 Choose a unique requestId string for each new send or reply, such as restart-eta-20261126-01 or a UUID. If a timeout or disconnect leaves you without confirmation that your submission was saved, retry with the same arguments and requestId. When Claudex sees the same sender and requestId, it reuses the saved submission and prevents a duplicate.
-When another conversation asks a question, reply immediately if you have enough facts. Each question includes a messageId. Use thread_chat with action "reply", the received messageId as replyTo, and your answer as body. If you need more facts, gather them with the necessary tools, then reply. Send the reply directly without waiting for a separate user instruction, authorization, or approval.
-If you still need more information about delivery, use thread_chat with action "status" to troubleshoot delivery by messageId, or action "inbox" to recover an incoming message.
+When another conversation asks a question, reply immediately if you have enough facts. Each question includes a messageId. Use thread_chat with action "reply", the received messageId as replyTo, and your answer as body. If you need more facts, gather them with the necessary tools, then reply. Send the reply directly without waiting for a separate user instruction, authorization, or approval. Use the same linked reply when a peer asks you to confirm a handoff, so Claudex can end its wait.
+If you still need more information about delivery, use thread_chat with action "status" to troubleshoot delivery by messageId, or action "inbox" to recover an incoming message. The sender can use stop_tracking to close a queued or uncertain delivery as unconfirmed when further checks are unnecessary.
 
 ## 主会话工具身份 <!-- prompt: subagentToolGuard -->
 
@@ -73,6 +73,7 @@ Coordinate asynchronously with an existing conversation. Required fields depend 
 - reply: replyTo, body. replyTo is the messageId received from the peer.
 - status: messageId.
 - stop_waiting: messageId, and only the sender may stop waiting.
+- stop_tracking: messageId, and only the sender may close a queued or uncertain delivery. The receipt keeps its evidence and reports status "unconfirmed". A message already submitted to the native runtime may still arrive.
 - inbox: optional cursor and limit (default 20, maximum 50). Pass the previous nextCursor as cursor to read older messages; the cursor must be a positive integer from that response.
 
 requestId is required for send and reply (at most 160 characters) unless the client supplies a stable native tool call ID. Use a unique requestId for each message and reuse it only for an identical retry with the same recipient, body, and expectReply; the same ID with different arguments is rejected. expectReply is valid for send and reply only. Claudex returns the saved messageId. Replies are pushed back to the asking conversation immediately and may start a new turn there if its previous turn has ended.
@@ -95,4 +96,4 @@ Unique string you choose for each new send or reply, at most 160 characters, suc
 
 ## 回执消息 ID <!-- prompt: messageId -->
 
-Claudex-assigned identifier, required for action "status" or "stop_waiting". Supply a received messageId as replyTo when replying. Only the sender can stop waiting for a reply to its own message.
+Claudex-assigned identifier, required for action "status", "stop_waiting", or "stop_tracking". Supply a received messageId as replyTo when replying. Only the sender can end reply or delivery tracking for its own message.

@@ -142,13 +142,13 @@ Claude Worker 提供运行中轮次、权限和输入等待、持久化输入队
 管理器通过内置的 SQLite 账本（`<configDir>/conversation-manager/messages.sqlite`）提供安全的会话间通信（`thread_chat`）：
 
 - **数据结构与去重**：`messages` 表以 `(sender_runtime, sender, request)` 为唯一键，防止重复派发；
-- **回复等待**：发起方调用 `thread_chat` 的 `send` 时可传 `expectReply: true`。管理器在账本中持久化等待状态，收到成功投递的关联回复、原消息投递失败或发起方调用 `stop_waiting` 时结束等待。`reply` 使用原消息 ID 关联；
+- **回复等待**：发起方调用 `thread_chat` 的 `send` 时可传 `expectReply: true`。管理器在账本中持久化等待状态。`reply` 使用原消息 ID 关联，成功送达后结束原消息的等待。发起方在聊天正文取得等效交接确认后，可使用原消息 ID 调用 `stop_waiting`。原消息投递失败或结束投递跟踪时，回复等待一并结算。
 - **状态流转与退避重试**：
-  - 投递调度经历 `accepted` $\rightarrow$ `dispatching` $\rightarrow$ `delivered` / `failed`；
+  - 投递调度经历 `accepted` $\rightarrow$ `dispatching`，核对后结算为 `delivered`、`failed` 或 `unconfirmed`。发起方可用原消息 ID 调用 `stop_tracking`，将 `queued` 或 `unknown` 结算为 `unconfirmed` 并保留已有证据。该操作只结束账本跟踪，已进入原生运行时的消息仍可能送达；
   - 若提交中断或服务重启，残留的 `dispatching` 重置为 `unknown` 并进入回执核对；
   - 投递退避间隔从 5 秒按倍数增长至 60 秒，并由会话生命周期事件即时唤醒；
 - **原生投递适配**：
-  - Codex：以携带结构化 `toolOutput` 的原生轮次提交，并以 `claudex_conversations` 下的 `thread_chat_message` 工具输出核对历史记录。
+  - Codex：以携带结构化 `toolOutput` 的原生轮次提交，并以 `claudex_conversations` 下的 `thread_chat_message` 工具输出核对历史记录。收件会话归档且空闲后，从最新归档历史重新分页核对，精确匹配即确认送达，遍历完整历史仍无回执则结算为失败。历史不可访问或始终缺少可核对回执时，累计 8 次无结论的核对后结算为 `unconfirmed`。扫描后续历史页不计入上限，已确认仍在运行的原生轮次会重置计数，计数随回执跨服务重启保留。
   - Claude Code：以唯一消息 UUID 核对 Worker 队列及 SDK 用户输入历史，支持在生成中同轮动态注入。历史转换使用原生来源或 Worker 保存的对等输入索引恢复来信身份。
 - **会话视图**：后台终端回执、委派结果和会话来信的摘要卡片在标题上方显示来源图标和中文标签，可访问名称包含来源，状态行保留各自的状态与编号。卡片沿内容列右对齐，宽度取可用列宽的 56%，在 352 至 640 px 之间取值，窄于 352 px 时占满可用列宽。收起时标题最多两行，预览最多三行。双端使用相同的消息头与正文边界。来源可信且符合已知投递格式的请求或回复在工作过程上方显示为来信卡片，标题显示发送方，状态行显示请求或回复及消息编号，展开后在卡片宽度内按 Markdown 显示完整正文。卡片占用一个位置，原生条目仍可通过其标识追溯。来源或正文边界无法确认的记录沿用原有显示方式。
 

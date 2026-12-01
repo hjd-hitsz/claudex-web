@@ -653,6 +653,31 @@ try {
   console.log(
     "PASS 协作指引随真实 MCP 注册进入首次、冷恢复、重载和分支模型请求，每次仅一份，原开发者上下文保留。私有任务对照由夹具直接作答。",
   );
+
+  await webCall("thread/archive", { threadId: a });
+  const archived = await direct.call("thread/read", {
+    threadId: a,
+    includeTurns: false,
+  });
+  assert(archived.thread.path.split("/").includes("archived_sessions"));
+  assert.equal(archived.thread.status.type, "notLoaded");
+  const conversations = adapter.conversationManager;
+  assert.deepEqual(await conversations.reconcile(legacyReply), {
+    status: "delivered",
+    evidence: { turnId: racing.turn.id, itemId: legacyItem.id },
+  });
+  assert.deepEqual(
+    await conversations.reconcile({ ...legacyReply, body: "不同正文" }),
+    {
+      status: "failed",
+      reason: "归档会话的完整原生历史中没有该消息的投递回执。",
+      archivedHistory: true,
+      historyCursor: null,
+    },
+  );
+  console.log(
+    "PASS 真实归档会话可核对完整原生历史，精确回执为 delivered，正文不匹配为 failed。",
+  );
   console.log(
     `通过，本地 Responses 夹具请求 ${modelCalls.length} 次，外部模型调用 0 次。`,
   );

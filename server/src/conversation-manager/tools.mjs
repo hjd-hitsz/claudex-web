@@ -86,7 +86,16 @@ export const conversationTools = [
     inputSchema: {
       type: "object",
       properties: {
-        action: { enum: ["send", "reply", "status", "inbox", "stop_waiting"] },
+        action: {
+          enum: [
+            "send",
+            "reply",
+            "status",
+            "inbox",
+            "stop_waiting",
+            "stop_tracking",
+          ],
+        },
         expectReply: {
           type: "boolean",
           description: descriptions("expectReply"),

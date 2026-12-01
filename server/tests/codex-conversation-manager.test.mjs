@@ -270,6 +270,9 @@ test("keeps a lost submission unresolved until the exact native output is found"
 test("reconciles exact previously delivered questions and replies from old history", async () => {
   let items;
   const { manager } = fixture({
+    "thread/read": ({ threadId }) => ({
+      thread: { id: threadId, status: { type: "idle" } },
+    }),
     "thread/turns/list": () => ({
       data: [{ id: "native-turn", items }],
       nextCursor: null,

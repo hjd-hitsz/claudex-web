@@ -1,4 +1,9 @@
-import { runtimeIdentity } from "./address.mjs";
+import {
+  decodeAddress,
+  externalId,
+  runtimeIdentity,
+  sameAddress,
+} from "./address.mjs";
 import { join, normalize } from "node:path";
 import { createConversationGateway } from "./gateway.mjs";
 import { openConversationStore } from "./store.mjs";
@@ -20,6 +25,7 @@ const receiptStates = new Set([
   "delivered",
   "failed",
   "unknown",
+  "unconfirmed",
 ]);
 const publicStatus = (status) =>
   status === "dispatching" ? "unknown" : status;
@@ -29,26 +35,6 @@ const dispatchKey = ({ runtimeId, threadId }) =>
   JSON.stringify([runtimeId, threadId]);
 const replyPriority = (item) =>
   Number(item.status === "accepted" && !!item.replyTo);
-
-function externalId({ runtimeId, threadId }) {
-  return `conversation:${runtimeId}:${Buffer.from(threadId).toString("base64url")}`;
-}
-
-function decodeAddress(value = "") {
-  const match = /^conversation:([a-f0-9]{32}):([A-Za-z0-9_-]+)$/.exec(value);
-  if (!match) throw new Error("会话标识无效");
-  const address = {
-    runtimeId: match[1],
-    threadId: Buffer.from(match[2], "base64url").toString("utf8"),
-  };
-  if (!address.threadId || externalId(address) !== value)
-    throw new Error("会话标识无效");
-  return address;
-}
-
-function sameAddress(left, right) {
-  return left.runtimeId === right.runtimeId && left.threadId === right.threadId;
-}
 
 function threadInfo(thread, { runtimeId, threadId }) {
   return {
@@ -299,12 +285,24 @@ export function createConversationManager({
         replies: store.replies(item.id).map(view),
       };
     }
-    if (args.action === "stop_waiting") {
+    if (args.action === "stop_waiting" || args.action === "stop_tracking") {
       validateKeys(args, ["messageId"]);
-      if (!args.messageId) throw new Error("结束等待须提供消息 ID");
+      if (!args.messageId) throw new Error("结束跟踪或等待须提供消息 ID");
       const item = participant(args.messageId, actor);
       if (!sameAddress(item.from, actor))
-        throw new Error("只有发送方可以结束等待");
+        throw new Error("只有发送方可以结束跟踪或等待");
+      if (args.action === "stop_tracking") {
+        if (item.status === "queued" || item.status === "unknown") {
+          store.update(item.id, "unconfirmed", {
+            ...item.receipt,
+            trackingEnded: "sender",
+          });
+          reconciliationDue.delete(item.id);
+          wake(item.to);
+        } else if (item.status !== "unconfirmed")
+          throw new Error("仅可结束已提交且尚待核对的投递跟踪");
+        return { messageId: item.id, status: "unconfirmed" };
+      }
       store.stopWaiting(item.id);
       return { messageId: item.id, waitingForReply: false };
     }
@@ -383,13 +381,7 @@ export function createConversationManager({
         blockedSubmission = true;
         continue;
       }
-      if (status === "queued" || status === "unknown") {
-        const interval = scheduled
-          ? Math.min(Math.max(retryMs, 60000), scheduled.interval * 2)
-          : retryMs;
-        reconciliationDue.set(item.id, { interval, at: Date.now() + interval });
-      } else reconciliationDue.delete(item.id);
-      store.update(item.id, status, {
+      const saved = store.update(item.id, status, {
         ...(!submitting && item.receipt),
         ...receipt,
         ...(status === "queued" && {
@@ -400,6 +392,13 @@ export function createConversationManager({
             evidence: { ...item.receipt.evidence, ...receipt.evidence },
           }),
       });
+      if (!saved.changes) continue;
+      if (status === "queued" || status === "unknown") {
+        const interval = scheduled
+          ? Math.min(Math.max(retryMs, 60000), scheduled.interval * 2)
+          : retryMs;
+        reconciliationDue.set(item.id, { interval, at: Date.now() + interval });
+      } else reconciliationDue.delete(item.id);
     }
   }
 

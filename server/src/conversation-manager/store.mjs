@@ -82,7 +82,7 @@ export async function openConversationStore(directory) {
     ON CONFLICT (sender_runtime, sender, request) DO NOTHING
   `);
   const update = db.prepare(
-    "UPDATE messages SET status = ?, receipt = ? WHERE id = ?",
+    "UPDATE messages SET status = ?, receipt = ? WHERE id = ? AND status <> 'unconfirmed'",
   );
   const claim = db.prepare(
     "UPDATE messages SET status = 'dispatching', receipt = '{}', record = ? WHERE id = ?",
@@ -109,7 +109,7 @@ export async function openConversationStore(directory) {
         AND status IN ('accepted', 'dispatching', 'queued', 'unknown')
     UNION
     SELECT sender, 'waitingForPeer' FROM messages AS outgoing
-      WHERE sender_runtime = $runtime AND status <> 'failed'
+      WHERE sender_runtime = $runtime AND status <> 'failed' AND status <> 'unconfirmed'
         AND json_extract(record, '$.waitingForReply') = 1
         AND NOT EXISTS (
           SELECT 1 FROM messages
@@ -195,7 +195,7 @@ export async function openConversationStore(directory) {
       );
     },
     update(id, status, receipt = {}) {
-      update.run(status, JSON.stringify(receipt), id);
+      return update.run(status, JSON.stringify(receipt), id);
     },
     inbox: (recipient, cursor, limit) =>
       inbox

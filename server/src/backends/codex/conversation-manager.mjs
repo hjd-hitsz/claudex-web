@@ -7,6 +7,7 @@ import { CodexRpcError } from "./upstream.mjs";
 
 const threadIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const notificationName = "thread_chat_message";
+const maxUnresolvedChecks = 8;
 
 function conversationIdentity(thread) {
   return {
@@ -27,12 +28,18 @@ function activity(status) {
   return "running";
 }
 
+function archived(thread) {
+  return Boolean(
+    thread?.archived ||
+    thread?.path?.split(/[\\/]/).includes("archived_sessions"),
+  );
+}
+
 function discoverable(thread) {
   return (
     !thread.ephemeral &&
     thread.canAcceptDirectInput !== false &&
-    !thread.archived &&
-    !thread.path?.split(/[\\/]/).includes("archived_sessions")
+    !archived(thread)
   );
 }
 
@@ -43,6 +50,18 @@ function isDelivery(item, envelope) {
     item.namespace === codexConversationMcpName &&
     matchesConversationMessage(item.output, envelope)
   );
+}
+
+function unresolved(receipt, outcome) {
+  const unresolvedChecks = (receipt?.unresolvedChecks ?? 0) + 1;
+  return {
+    ...outcome,
+    unresolvedChecks,
+    ...(unresolvedChecks >= maxUnresolvedChecks && {
+      status: "unconfirmed",
+      trackingEnded: "retryLimit",
+    }),
+  };
 }
 
 export function createCodexConversationManager({
@@ -185,6 +204,8 @@ export function createCodexConversationManager({
       const thread = await read(threadId);
       if (!thread)
         return { status: "failed", reason: "目标 Codex 会话已不存在。" };
+      if (!envelope.delegation && archived(thread))
+        return { status: "failed", reason: "目标 Codex 会话已归档。" };
       if (thread.ephemeral || thread.canAcceptDirectInput === false)
         return {
           status: "failed",
@@ -252,10 +273,18 @@ export function createCodexConversationManager({
   async function reconcile(envelope, receipt) {
     const threadId = envelope.to.threadId;
     const evidence = receipt?.evidence;
-    if (!transport.ready)
-      return { status: evidence ? "queued" : "unknown", evidence };
-    const readPage = (cursor) =>
-      transport.call(
+    const incomplete = (outcome) =>
+      envelope.delegation ? outcome : unresolved(receipt, outcome);
+    const pending = (reason) =>
+      incomplete({
+        status: evidence ? "queued" : "unknown",
+        evidence,
+        historyCursor: undefined,
+        reason,
+      });
+    if (!transport.ready) return pending("Codex 后端尚未就绪。");
+    const readPage = async (cursor) => {
+      const page = await transport.call(
         "thread/turns/list",
         {
           threadId,
@@ -266,6 +295,18 @@ export function createCodexConversationManager({
         },
         { trackThread: false },
       );
+      if (
+        (page.nextCursor !== null &&
+          (!page.nextCursor || page.nextCursor === cursor)) ||
+        page.data.some(
+          (turn) =>
+            !Array.isArray(turn.items) ||
+            (turn.itemsView !== undefined && turn.itemsView !== "full"),
+        )
+      )
+        throw new Error("Codex 投递回执核对需要完整的原生轮次内容。");
+      return page;
+    };
     const find = (page) => {
       for (const turn of page.data) {
         const item = turn.items?.find((item) => isDelivery(item, envelope));
@@ -278,37 +319,53 @@ export function createCodexConversationManager({
     };
 
     try {
+      const thread = envelope.delegation
+        ? null
+        : await read(threadId).catch(() => null);
       // Recheck the live page for an item added to a racing turn, then advance
       // at most one older page. The durable cursor also survives bridge restart.
       const latest = await readPage(undefined);
       const found = find(latest);
       if (found) return found;
-      const cursor = Object.hasOwn(receipt ?? {}, "historyCursor")
-        ? receipt.historyCursor
-        : latest.nextCursor;
+      const archivedHistory =
+        archived(thread) && ["idle", "notLoaded"].includes(thread.status?.type);
+      // Once archived, scan from the head again to cover turns added during
+      // the earlier scan while the recipient still accepted input.
+      const cursor =
+        archivedHistory === (receipt?.archivedHistory === true) &&
+        Object.hasOwn(receipt ?? {}, "historyCursor")
+          ? receipt.historyCursor
+          : latest.nextCursor;
       const older = cursor ? await readPage(cursor) : null;
       const olderMatch = older && find(older);
       if (olderMatch) return olderMatch;
+      const historyCursor = older?.nextCursor ?? null;
+      if (archivedHistory && historyCursor === null)
+        return {
+          status: "failed",
+          reason: "归档会话的完整原生历史中没有该消息的投递回执。",
+          archivedHistory,
+          historyCursor,
+        };
       const turn = [latest, older]
         .flatMap((page) => page?.data ?? [])
         .find((turn) => turn.id === evidence?.turnId);
       const queued = evidence && (!turn || turn.status === "inProgress");
-      return {
+      const outcome = {
         status: queued ? "queued" : "unknown",
         evidence,
-        historyCursor: older?.nextCursor ?? null,
-        ...(!queued &&
-          evidence && {
-            reason: "原生轮次已结束，历史尚无已投递的消息记录。",
-          }),
+        archivedHistory,
+        historyCursor,
       };
+      if (turn?.status === "inProgress")
+        return { ...outcome, unresolvedChecks: 0 };
+      if (historyCursor) return outcome;
+      return incomplete({
+        ...outcome,
+        reason: "完整原生历史中尚无该消息的投递回执。",
+      });
     } catch (error) {
-      return {
-        status: evidence ? "queued" : "unknown",
-        evidence,
-        historyCursor: undefined,
-        reason: error.message,
-      };
+      return pending(error.message);
     }
   }
 
