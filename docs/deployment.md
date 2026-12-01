@@ -266,7 +266,7 @@ claudex-web service restart-when-idle
 - “未分类”对话的文件保存在 `CLAUDEX_WEB_CONFIG_DIR/workspaces/chat-XXXXXX`，首次发送时分配。迁移电脑时随 Claudex Web 配置目录一起保留。
 - 网页配置 `.env` 与新建后端服务使用的 `.env.backend` 位于用户配置目录，迁移时应一并保留；已有后端服务的配置按原部署方式迁移。
 - 思考内容翻译的开关保存在 `CLAUDEX_WEB_CONFIG_DIR/translation.json`，模型保存在独立的用户数据目录。译文缓存在当前标签页的内存与会话存储中，关闭标签页后结束该缓存会话。
-- 自动对话标题使用 Codex 模型，会产生少量额外模型用量。
+- Codex 使用配置的 Codex 模型生成对话标题。Claude Code 由原生运行时使用当前供应商生成标题，遵循原生设置。自动生成会产生少量额外模型用量。
 
 ## 思考内容翻译
 

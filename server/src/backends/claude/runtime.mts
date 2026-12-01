@@ -35,6 +35,7 @@ import {
 import { createPeerSteer, createSteer } from "./steer.mjs";
 import { isSecretarySession } from "../delegation/session-role.mjs";
 import { claudeSecretaryGuard } from "./secretary-policy.mjs";
+import { claudePromptName } from "./session-names.mjs";
 
 type Run = Awaited<ReturnType<typeof createExecutionSession>> & {
   nativeSessionId: string;
@@ -51,6 +52,7 @@ export function createClaudeRuntime({
   compactions,
   questions,
   observeMessage,
+  observeTranscript,
   callConversationTool,
   readSecretaryRole,
   readLegacyDelegationMode = async () => false,
@@ -214,13 +216,7 @@ export function createClaudeRuntime({
         review: queued.review,
         effort: queued.effort,
         serviceTier: queued.serviceTier ?? null,
-        name:
-          s.name ||
-          queued.input
-            .filter((p) => p.type === "text")
-            .map((p) => p.text)
-            .join(" ")
-            .slice(0, 60),
+        ...claudePromptName(s, queued.input),
       }));
       emit("turn/started", { threadId, turn });
       emit("thread/settings/updated", {
@@ -287,6 +283,7 @@ export function createClaudeRuntime({
           broadcast,
           questions,
           observeMessage,
+          observeTranscript,
           callConversationTool,
           secretary,
           secretaryRole,

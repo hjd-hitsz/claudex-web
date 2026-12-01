@@ -9,6 +9,7 @@ import type {
   HookCallback,
   Options,
   PermissionResult,
+  StopHookInput,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AgentInput,
@@ -37,6 +38,7 @@ type HookOptions = {
   broadcast: SessionDependencies["broadcast"];
   questions: Map<string, PendingQuestion>;
   goalBeforeTool: HookCallback;
+  observeTranscript?: (input: StopHookInput) => void;
   conversationToolGuard?: NonNullable<Options["hooks"]>["PreToolUse"];
   onPromptFailure: (error: unknown) => void;
 };
@@ -53,6 +55,7 @@ export function createRunHooks({
   broadcast,
   questions,
   goalBeforeTool,
+  observeTranscript,
   conversationToolGuard = [],
   onPromptFailure,
 }: HookOptions): NonNullable<Options["hooks"]> {
@@ -233,6 +236,16 @@ export function createRunHooks({
     }
   };
   return {
+    Stop: [
+      {
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name === "Stop") observeTranscript?.(input);
+            return {};
+          },
+        ],
+      },
+    ],
     UserPromptSubmit: [
       {
         onFailure: "block",

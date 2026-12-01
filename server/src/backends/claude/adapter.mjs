@@ -8,6 +8,7 @@ import { createProductMethods } from "../../bridge/product-methods.mjs";
 import { assertConversationOperation } from "../../bridge/conversation-policy.mjs";
 import { claudeCapabilities } from "../../../../shared/backend-capabilities.mjs";
 import { createClaudeSessionIndex } from "./session-index.mjs";
+import { createClaudeSessionNames } from "./session-names.mjs";
 import { createSessionReader, page } from "./history.mjs";
 import { createClaudeRuntime } from "./runtime.mjs";
 import { createCompactions } from "../../compaction.mjs";
@@ -32,6 +33,8 @@ export function createClaudeAdapter({
   const questions = new Map();
   const compactions = createCompactions(broadcast);
   const workspace = sharedWorkspace || createWorkspace({ broadcast });
+  const notify = (method, params) => broadcast({ method, params });
+  const names = createClaudeSessionNames({ storage, readSession, notify });
   const runtime = createClaudeRuntime({
     backend,
     storage,
@@ -39,6 +42,7 @@ export function createClaudeAdapter({
     broadcast,
     compactions,
     questions,
+    observeTranscript: names.observe,
     async observeMessage(threadId, message) {
       if (!isClaudeCompaction(message)) return;
       try {
@@ -83,7 +87,6 @@ export function createClaudeAdapter({
   let ready = false,
     version = "",
     error = null;
-  const notify = (method, params) => broadcast({ method, params });
   function state() {
     return {
       method: "lan/state",
@@ -122,6 +125,7 @@ export function createClaudeAdapter({
     compactions,
     notify,
     assertReady,
+    names,
     readLegacyDelegationMode,
     readTokenUsage: async (session) =>
       configuredTokenUsage(
@@ -418,6 +422,7 @@ export function createClaudeAdapter({
     close() {
       ready = false;
       sessions.close();
+      names.close();
       account.close();
       catalogue.close();
       runtime.close();

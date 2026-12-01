@@ -24,6 +24,7 @@ import {
 } from "./messages.mjs";
 import { countClaudeCompactions } from "./compaction-count.mjs";
 import { conversationMethods } from "../../../../shared/product-contract.mjs";
+import { createClaudeSessionNames } from "./session-names.mjs";
 
 export function createClaudeSessions({
   config,
@@ -33,6 +34,7 @@ export function createClaudeSessions({
   compactions,
   notify,
   assertReady,
+  names = createClaudeSessionNames({ storage, readSession, notify }),
   readLegacyDelegationMode = async () => false,
   readTokenUsage = async (session) => session.tokenUsage,
 }) {
@@ -204,38 +206,9 @@ export function createClaudeSessions({
       };
     if (["thread/revert", "thread/rollback"].includes(method)) return revert(p);
     if (method === "thread/list") {
-      const [data, native] = await Promise.all([
-        storage.read(),
-        readSession("listSessions", {}),
-      ]);
-      const aliases = new Set(
-        Object.values(data.sessions).flatMap((s) => [
-          s.id,
-          s.nativeSessionId,
-          ...(s.nativeAliases || []),
-        ]),
-      );
-      const discovered = {};
-      for (const n of native)
-        if (!aliases.has(n.sessionId))
-          discovered[n.sessionId] = {
-            id: n.sessionId,
-            name: n.customTitle || n.summary,
-            cwd: n.cwd,
-            createdAt: (n.createdAt || n.lastModified) / 1000,
-            updatedAt: n.lastModified / 1000,
-            initialized: true,
-            turns: {},
-            queue: [],
-          };
-      const merged = Object.keys(discovered).length
-        ? await storage.update((current) => ({
-            ...current,
-            sessions: { ...discovered, ...current.sessions },
-          }))
-        : data;
+      const data = await names.catalogue();
       return page(
-        Object.values(merged.sessions)
+        Object.values(data.sessions)
           .filter(
             (s) =>
               !s.deleted &&
@@ -418,7 +391,7 @@ export function createClaudeSessions({
             p.name,
             { dir: s.historySearchAll ? undefined : s.cwd },
           );
-        await update(s.id, { name: p.name });
+        await update(s.id, { name: p.name, nameSource: "manual" });
         notify("thread/name/updated", { threadId: s.id, threadName: p.name });
       } else {
         const deleted = method === "thread/delete";

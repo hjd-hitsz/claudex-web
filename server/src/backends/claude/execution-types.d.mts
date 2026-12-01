@@ -66,6 +66,7 @@ export type SessionRecord = {
   effort?: QueuedExecution["effort"];
   serviceTier?: string | null;
   name?: string;
+  nameSource?: "prompt" | "manual" | "native";
   historySearchAll?: boolean;
   inputTurns?: Record<string, string>;
   compaction?: {
@@ -229,6 +230,10 @@ export type SessionDependencies = {
     threadId: string,
     message: SDKMessage,
   ) => void | Promise<void>;
+  observeTranscript?: (
+    threadId: string,
+    transcript: { session_id: string; transcript_path: string },
+  ) => void;
   callConversationTool?: ConversationTool;
   goals: {
     beforeTool(threadId: string): ReturnType<HookCallback>;
@@ -292,6 +297,7 @@ export type RuntimeDependencies = Pick<
   | "broadcast"
   | "questions"
   | "observeMessage"
+  | "observeTranscript"
   | "callConversationTool"
 > & {
   backend: ExecutionBackend & { stateDir: string };

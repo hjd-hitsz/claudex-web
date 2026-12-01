@@ -15,6 +15,7 @@ try {
   if (
     ![
       "listSessions",
+      "getSessionInfo",
       "getSessionMessages",
       "getSessionHistory",
       "forkSession",

@@ -33,7 +33,10 @@ import {
 import { networkProxyEnvironment } from "../network-proxy.mjs";
 import { subagentSettings } from "../../../../shared/subagent-settings.mjs";
 import { createProviderTransport } from "./provider-transport.mjs";
-import { claudeQuerySettings, planPrompt } from "./query-settings.mjs";
+import {
+  claudeQuerySettings,
+  claudeSessionOptions,
+} from "./query-settings.mjs";
 export async function createExecutionSession({
   backend,
   session,
@@ -45,6 +48,7 @@ export async function createExecutionSession({
   broadcast,
   questions,
   observeMessage,
+  observeTranscript,
   callConversationTool,
   secretary,
   secretaryRole,
@@ -151,12 +155,9 @@ export async function createExecutionSession({
         effort: queued.effort,
       }),
       pathToClaudeCodeExecutable: backend.executable,
-      ...(session.initialized
-        ? { resume: session.nativeSessionId || threadId }
-        : { sessionId: session.nativeSessionId || threadId }),
+      ...claudeSessionOptions(session, queued.review),
       model,
       permissionMode: executionPermissionMode(queued),
-      planModeInstructions: planPrompt(queued.review),
       ...delegationToolOptions(queued.delegation),
       ...(queued.review && {
         disallowedTools: ["Write", "Edit", "NotebookEdit"],
@@ -196,6 +197,7 @@ export async function createExecutionSession({
         save,
         broadcast,
         questions,
+        observeTranscript: observeTranscript?.bind(null, threadId),
         goalBeforeTool: () => goals.beforeTool(threadId),
         conversationToolGuard: callConversationTool
           ? [conversationToolGuard()]
