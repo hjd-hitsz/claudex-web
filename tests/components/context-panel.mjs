@@ -176,7 +176,12 @@ export async function testContextPanel(app, requests, setResponse, emit) {
       0,
     );
     assert(text().includes("工作区") && text().includes("子代理"));
-    assert.equal(view.root.findAllByProps({ title: "agent-a" }).length, 1);
+    assert.equal(
+      view.root
+        .findAllByType("button")
+        .filter(({ props }) => props.title === "agent-a").length,
+      1,
+    );
     const delegated = (taskId, taskSummary, prompt, agentStatus) => ({
       ...activity(taskId),
       agentPath: "Codex",

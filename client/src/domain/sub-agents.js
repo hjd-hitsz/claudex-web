@@ -1,4 +1,5 @@
 import { appendReasoningSummary } from "./reasoning-summary.js";
+import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import { delegationSnippet } from "../../../shared/delivery-summary.mjs";
 
 const actions = {
@@ -100,26 +101,27 @@ export function subAgents(items) {
 export function contextAgentRows(items) {
   const rows = subAgents(items).map((agent) => {
     const delegation = agent.delegation;
-    if (!delegation) return { agent, title: agent.name };
-    const taskId = delegation.taskId || delegation.executorThreadId || agent.id;
-    const title =
-      delegation.taskSummary?.replace(/\s+/g, " ").trim() ||
-      delegationSnippet(agent.prompt ?? "");
-    return { agent, title, taskId };
+    const id =
+      delegation?.taskId ||
+      delegation?.executorThreadId ||
+      resourceTarget(agent.id).nativeId.split("/").at(-1);
+    const title = delegation
+      ? delegation.taskSummary?.replace(/\s+/g, " ").trim() ||
+        delegationSnippet(agent.prompt ?? "")
+      : agent.name;
+    return { agent, title, id };
   });
   const titles = new Map();
-  for (const { title, taskId } of rows)
-    if (taskId) titles.set(title, (titles.get(title) ?? 0) + 1);
+  for (const { title } of rows) titles.set(title, (titles.get(title) ?? 0) + 1);
   return rows
-    .map(({ agent, title, taskId }) => {
-      if (!taskId) return { agent, title };
-      const shortId = taskId.slice(0, 8);
+    .map(({ agent, title, id }) => {
+      const shortId = agent.delegation ? id.slice(0, 8) : id.slice(-8);
       const duplicate = titles.get(title) > 1;
       return {
         agent,
         title: title || shortId,
         identifier: title && duplicate ? shortId : undefined,
-        tooltip: title && duplicate ? title + "\n" + taskId : title || taskId,
+        tooltip: title && duplicate ? title + "\n" + id : title || id,
       };
     })
     .sort(

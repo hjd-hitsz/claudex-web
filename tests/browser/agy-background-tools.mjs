@@ -440,6 +440,7 @@ try {
     exact: true,
     includeHidden: true,
   });
+  const agents = page.getByRole("region", { name: "子代理", exact: true });
   const counter = button(/后台终端，\d+ 个运行中/);
   async function send(text) {
     await message.fill(text);
@@ -512,6 +513,20 @@ try {
   });
   assert.equal(await delegation.locator(":scope > ul > li").count(), 2);
   await delegation.getByRole("group", { name: /^子代理 \S+/ }).waitFor();
+  const delegationEntry = agents.getByRole("button", {
+    name: /主会话终端验证/,
+  });
+  await delegationEntry.waitFor();
+  assert.equal(
+    await delegation
+      .locator(":scope > .background-task-group-heading button")
+      .count(),
+    0,
+  );
+  await delegationEntry.click();
+  await page.locator(".subagent-conversation[data-delegated]").waitFor();
+  evidence.delegationDetailsOpenedFromAgentSection = true;
+  await button("返回概览").click();
   assert.equal(await button("停止 FOREIGN_1").count(), 0);
   const main = await until(
     async () =>
@@ -537,6 +552,9 @@ try {
       const snapshot = await backgroundSidebarDom(page);
       assert.equal(snapshot.viewport.width, width);
       assert.equal(snapshot.rows.length, 3);
+      assert.equal(snapshot.siblingSections, true);
+      assert.equal(snapshot.terminalsInAgentSection, 0);
+      assert.equal(snapshot.agentsInTerminalSection, 0);
       assert.equal(snapshot.composerCounter, "后台终端，3 个运行中");
       assert.equal(
         snapshot.headings.filter(({ name }) => name === "主会话终端验证")
@@ -544,9 +562,9 @@ try {
         1,
       );
       assert(
-        snapshot.headings.every(
-          ({ horizontalOverflow, lines, noWrap }) =>
-            horizontalOverflow <= 1 && lines === 1 && noWrap,
+        [...snapshot.headings, ...snapshot.agentRows].every(
+          ({ ellipsis, lines, noWrap, scrollable }) =>
+            ellipsis && lines === 1 && noWrap && !scrollable,
         ),
       );
       assert(

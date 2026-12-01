@@ -1,22 +1,23 @@
 import React from "react";
-import { ChevronRight, Square, TerminalSquare } from "lucide-react";
+import { Square, TerminalSquare } from "lucide-react";
 import { BackgroundCheckTime } from "./background-check-time.jsx";
 import { backgroundTaskKey } from "./background-task-address.js";
 
-export function backgroundTaskGroups(tasks) {
+export function backgroundTaskGroups(tasks, rootId) {
   const groups = new Map();
   for (const task of tasks) {
     const owner = task.owner;
     const nested = Boolean(owner?.agentLabel);
     const kind = owner?.kind ?? "main";
-    const id = kind === "delegation" ? owner.id.split("/")[0] : owner?.id;
+    const id =
+      kind === "delegation" ? owner.id.split("/")[0] : (owner?.id ?? rootId);
     const key = JSON.stringify([kind, id]);
     if (!groups.has(key))
       groups.set(key, {
         key,
         id,
         kind,
-        title: owner?.label || id?.slice(0, 8) || "",
+        title: owner ? owner.label || id?.slice(0, 8) || "" : "",
         tasks: [],
         agents: new Map(),
       });
@@ -40,27 +41,19 @@ export function backgroundTaskGroups(tasks) {
 
 const kinds = { main: "主会话", delegation: "委派会话", agent: "子代理" };
 
-function GroupHeading({ group, onOpen, duplicate }) {
+function GroupHeading({ group, duplicate }) {
+  const kind = kinds[group.kind];
+  const identifier =
+    group.kind === "delegation" ? group.id.slice(0, 8) : group.id?.slice(-8);
   return (
     <div className="background-task-group-heading">
-      <small>{kinds[group.kind]}</small>
+      <small>{kind}</small>
       {group.title && (
         <strong className="background-task-group-name" title={group.title}>
           {group.title}
         </strong>
       )}
-      {duplicate && <code>{group.id.slice(-8)}</code>}
-      {onOpen && (
-        <button
-          type="button"
-          title={`打开${kinds[group.kind]}详情`}
-          aria-label={`打开${kinds[group.kind]}详情 ${group.title}`}
-          className="icon-button"
-          onClick={onOpen}
-        >
-          <ChevronRight size={14} />
-        </button>
-      )}
+      {duplicate && <code title={group.id}>{identifier}</code>}
     </div>
   );
 }
@@ -121,20 +114,17 @@ function TerminalRows({ tasks, stopping, stop, onSelect }) {
 export function BackgroundTaskList({
   tasks,
   groups,
-  stopping,
   error,
   stale,
-  stop,
-  onSelect,
-  openGroup,
+  terminalActions,
 }) {
   if (!tasks.length && !error) return null;
   const names = new Map();
+  const groupName = ({ kind, title }) => JSON.stringify([kind, title]);
   for (const group of groups) {
-    const name = JSON.stringify([group.kind, group.title]);
+    const name = groupName(group);
     names.set(name, (names.get(name) ?? 0) + 1);
   }
-  const rowProps = { stopping, stop, onSelect };
   return (
     <section className="context-background-tasks" aria-label="后台终端">
       <div className="context-section-heading">
@@ -143,43 +133,49 @@ export function BackgroundTaskList({
           <small>{stale ? "待更新" : `${tasks.length} 个运行中`}</small>
         )}
       </div>
-      <div className="background-task-groups">
-        {groups.map((group) => (
-          <div
-            key={group.key}
-            className="background-task-group"
-            role="group"
-            aria-label={[kinds[group.kind], group.title]
-              .filter(Boolean)
-              .join(" ")}
-          >
-            <GroupHeading
+      {groups.length > 0 && (
+        <div className="background-task-groups">
+          {groups.map((group) => (
+            <BackgroundTaskGroup
+              key={group.key}
               group={group}
-              onOpen={openGroup(group.id)}
-              duplicate={
-                names.get(JSON.stringify([group.kind, group.title])) > 1
-              }
+              duplicate={names.get(groupName(group)) > 1}
+              terminalActions={terminalActions}
             />
-            <TerminalRows tasks={group.tasks} {...rowProps} />
-            {[...group.agents.values()].map((agent) => (
-              <div
-                className="background-task-agent-group"
-                key={agent.key}
-                role="group"
-                aria-label={`子代理 ${agent.title}`}
-              >
-                <GroupHeading group={agent} />
-                <TerminalRows tasks={agent.tasks} {...rowProps} />
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
       {error && (
         <p role="alert" className="inline-error">
           {error}
         </p>
       )}
     </section>
+  );
+}
+
+function BackgroundTaskGroup({ group, duplicate, terminalActions }) {
+  const children = [...(group.agents?.values() ?? [])];
+  const names = new Map();
+  for (const { title } of children)
+    names.set(title, (names.get(title) ?? 0) + 1);
+  return (
+    <div
+      className="background-task-group"
+      role="group"
+      aria-label={[kinds[group.kind], group.title].filter(Boolean).join(" ")}
+    >
+      <GroupHeading group={group} duplicate={duplicate} />
+      <TerminalRows tasks={group.tasks} {...terminalActions} />
+      {children.map((agent) => (
+        <div className="background-task-agent-group" key={agent.key}>
+          <BackgroundTaskGroup
+            group={agent}
+            duplicate={names.get(agent.title) > 1}
+            terminalActions={terminalActions}
+          />
+        </div>
+      ))}
+    </div>
   );
 }

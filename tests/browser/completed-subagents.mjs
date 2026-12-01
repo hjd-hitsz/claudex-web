@@ -239,12 +239,14 @@ try {
   await page.goto(url);
   const button = (name) => page.getByRole("button", { name, exact: true });
   const open = () => button("展开对话详情").click();
-  const rows = page.locator(".context-agent-list > button");
+  const rows = page.locator(".context-agent-row");
   const row = (name) =>
     rows.filter({ has: page.getByText(name, { exact: true }) });
   const terminal = page.getByRole("region", { name: "后台终端", exact: true });
   const group = (name) =>
     terminal.getByRole("group", { name: "子代理 " + name, exact: true });
+  const agents = page.getByRole("region", { name: "子代理", exact: true });
+  await page.locator(".context-tools").waitFor();
   if (await button("展开对话详情").isVisible()) await open();
   await group(names[0]).waitFor();
   await group(names[1]).waitFor();
@@ -252,6 +254,11 @@ try {
   await row(names[2]).getByText("运行中", { exact: true }).waitFor();
   for (const name of names.slice(0, 2))
     await row(name).getByText("已完成", { exact: true }).waitFor();
+  assert.equal(await agents.locator(".background-task-row").count(), 0);
+  assert.equal(
+    await terminal.locator(".background-task-group-heading button").count(),
+    0,
+  );
   for (const width of [1400, 390]) {
     await page.setViewportSize({ width, height: 920 });
     if (width === 390) {
@@ -291,14 +298,21 @@ try {
           ".context-background-tasks .context-section-heading small",
         ).innerText,
         groups: [
-          ...document.querySelectorAll(".background-task-group-heading strong"),
-        ].map((e) => e.innerText),
-        rows: [
-          ...document.querySelectorAll(".context-agent-list > button"),
-        ].map((row) => ({
-          name: row.querySelector("b").innerText,
-          status: row.querySelector("small[data-status]").innerText,
-        })),
+          ...document.querySelectorAll(
+            ".background-task-groups .background-task-group",
+          ),
+        ]
+          .filter((group) => group.querySelector(".background-task-group-name"))
+          .map(
+            (group) =>
+              group.querySelector(".background-task-group-name").innerText,
+          ),
+        rows: [...document.querySelectorAll(".context-agent-row")].map(
+          (row) => ({
+            name: row.querySelector("b").innerText,
+            status: row.querySelector("small[data-status]").innerText,
+          }),
+        ),
       }));
       assert.equal(view.viewport, width);
       assert.equal(view.count, 3);
@@ -322,10 +336,11 @@ try {
   for (const [name, source, entry] of [
     [names[0], "子代理列表", row(names[0])],
     [names[1], "子代理列表", row(names[1])],
-    [names[1], "后台终端分组", button("打开子代理详情 " + names[1])],
+    [names[1], "子代理列表（键盘）", row(names[1])],
     [names[2], "子代理列表", row(names[2])],
   ]) {
-    await entry.click();
+    if (source === "子代理列表（键盘）") await entry.press("Enter");
+    else await entry.click();
     await page
       .getByRole("region", { name: name + "的对话", exact: true })
       .waitFor();

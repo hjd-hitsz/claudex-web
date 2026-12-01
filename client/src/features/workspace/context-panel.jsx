@@ -1,12 +1,11 @@
 import { SubAgentConversation } from "./subagent-conversation.jsx";
 import { DelegationDetails } from "./delegation-details.jsx";
-import { delegationLabels } from "../../domain/delegation.js";
+import { ContextAgentList } from "./context-agent-list.jsx";
 import { BackgroundTaskOutput } from "../background-tasks/background-task-output.jsx";
 import {
   BackgroundTaskList,
   backgroundTaskGroups,
 } from "../background-tasks/background-task-list.jsx";
-import { resourceTarget } from "../../../../shared/backend-identity.mjs";
 import { BackgroundTasks } from "../background-tasks/background-task-provider.jsx";
 import { backgroundTaskKey } from "../background-tasks/background-task-address.js";
 import { GoalEditor } from "../commands/goal-editor.jsx";
@@ -26,15 +25,10 @@ import {
   Files,
   GitPullRequest,
   TerminalSquare,
-  Users,
   X,
 } from "lucide-react";
 import { openSubAgent, set, useStore } from "../../store.js";
-import {
-  agentStatusLabels,
-  contextAgentRows,
-  subAgents,
-} from "../../domain/sub-agents.js";
+import { contextAgentRows, subAgents } from "../../domain/sub-agents.js";
 import { ChangesPanel } from "./changes-panel.jsx";
 import { IconButton } from "../../ui/primitives.jsx";
 
@@ -45,21 +39,17 @@ const FilePanel = lazy(() =>
 export function ContextCard() {
   const s = useStore();
   const backgroundTasks = useContext(BackgroundTasks);
+  const groups = backgroundTaskGroups(backgroundTasks.tasks, s.current?.id);
   const agents = contextAgentRows(s.items);
-  const groups = backgroundTaskGroups(backgroundTasks.tasks);
-  const ownerId = ({ agent }) =>
-    agent.delegation?.taskId ??
-    resourceTarget(agent.id).nativeId.split("/").at(-1);
-  const agentsByOwner = new Map(
-    agents.map((entry) => [ownerId(entry), entry.agent]),
-  );
-  const groupsByOwner = new Map(groups.map((group) => [group.id, group]));
-  const listedAgents = agents.flatMap((entry) => {
-    const group = groupsByOwner.get(ownerId(entry));
-    if (!group) return [entry];
-    if (entry.agent.delegation || entry.agent.status !== "completed") return [];
-    return [{ ...entry, title: group.title || entry.title }];
-  });
+  const terminalActions = {
+    stopping: backgroundTasks.stopping,
+    stop: backgroundTasks.stop,
+    onSelect: (task) =>
+      set({
+        panel: "background-task",
+        panelBackgroundTask: { ...task, rootThreadId: s.current.id },
+      }),
+  };
   return (
     <section className="context-card" aria-label="对话功能">
       <div className="context-card-heading">
@@ -85,58 +75,16 @@ export function ContextCard() {
           <small>{s.terminalOpen ? "已打开" : "打开"}</small>
         </button>
       </nav>
-      {(s.current?.backendId !== "agy" ||
-        backgroundTasks.tasks.length > 0 ||
-        backgroundTasks.error) && (
-        <BackgroundTaskList
-          {...backgroundTasks}
-          groups={groups}
-          openGroup={(id) => {
-            const agent = agentsByOwner.get(id);
-            return agent && (() => openSubAgent(agent));
-          }}
-          onSelect={(task) =>
-            set({
-              panel: "background-task",
-              panelBackgroundTask: { ...task, rootThreadId: s.current.id },
-            })
-          }
-        />
-      )}
-      {listedAgents.length > 0 && (
-        <div className="context-agents">
-          <div className="context-section-heading">
-            <strong>子代理</strong>
-            <small>{listedAgents.length}</small>
-          </div>
-          <div className="context-agent-list">
-            {listedAgents.map(({ agent, title, identifier, tooltip }) => (
-              <button
-                key={agent.id}
-                title={tooltip ?? title}
-                onClick={() => openSubAgent(agent)}
-              >
-                <Users size={17} />
-                <span>
-                  <span className="context-agent-title">
-                    <b>{title}</b>
-                    {identifier && <code>{identifier}</code>}
-                  </span>
-                  <span className="context-agent-meta">
-                    {agent.delegation && <small>{agent.name}</small>}
-                    <small data-status={agent.status}>
-                      {(agent.delegation && delegationLabels[agent.status]) ||
-                        agentStatusLabels[agent.status] ||
-                        "状态待更新"}
-                    </small>
-                  </span>
-                </span>
-                <ChevronRight size={14} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      <BackgroundTaskList
+        {...backgroundTasks}
+        groups={groups}
+        terminalActions={terminalActions}
+      />
+      <ContextAgentList
+        rows={agents}
+        hasRunningTerminals={backgroundTasks.tasks.length > 0}
+        onOpen={openSubAgent}
+      />
     </section>
   );
 }

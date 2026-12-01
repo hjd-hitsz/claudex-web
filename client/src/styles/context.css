@@ -82,7 +82,7 @@
   font-weight: 500;
 }
 .context-card nav > button,
-.context-agent-list > button {
+.context-agent-row {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -138,6 +138,10 @@
 }
 .context-agent-title code {
   flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 0.769231rem;
 }
@@ -146,7 +150,7 @@
   column-gap: 0.384615rem;
   row-gap: 0;
 }
-.context-agent-list small {
+.context-agent-row small {
   display: block;
   margin-top: 0.076923rem;
   line-height: 1.25;
@@ -239,12 +243,12 @@
   overflow-wrap: anywhere;
   font-size: 0.769231rem;
 }
-.context-agent-list small[data-status="completed"],
+.context-agent-row small[data-status="completed"],
 .subagent-meta > span[data-status="completed"] {
   color: var(--green);
 }
-.context-agent-list small[data-status="failed"],
-.context-agent-list small[data-status="errored"],
+.context-agent-row small[data-status="failed"],
+.context-agent-row small[data-status="errored"],
 .subagent-meta > span[data-status="failed"],
 .subagent-meta > span[data-status="errored"] {
   color: var(--red);

@@ -10,7 +10,7 @@
   max-height: min(20rem, 38vh);
 }
 
-.background-task-group + .background-task-group {
+.background-task-groups > .background-task-group + .background-task-group {
   border-top: 1px solid var(--border);
   margin-top: 0.307692rem;
   padding-top: 0.307692rem;
@@ -31,17 +31,23 @@
 }
 
 .background-task-group-name {
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  min-width: 10%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg);
   font-size: 0.923077rem;
   line-height: 1.384615rem;
 }
 
-.background-task-group-heading > .icon-button {
-  margin-inline-start: auto;
+.background-task-group-heading > code {
+  min-width: 0;
+  flex: none;
+  max-width: 45%;
+  font-size: 0.769231rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .background-task-agent-group {
@@ -49,7 +55,7 @@
   margin-inline-start: 0.461538rem;
 }
 
-.context-background-tasks ul {
+.background-task-group > ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -61,7 +67,7 @@
   gap: 0.230769rem;
 }
 
-.context-background-tasks .icon-button {
+.background-task-row .icon-button {
   flex: none;
 }
 
@@ -91,6 +97,7 @@
 
 .background-task-select > span {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -101,11 +108,17 @@
   line-height: 1.384615rem;
 }
 
+.background-task-title > code,
 .background-task-select strong,
 .background-task-panel-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.background-task-title > code {
+  flex: none;
+  max-width: 50%;
 }
 
 .background-task-times {

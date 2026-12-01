@@ -201,11 +201,13 @@ async function verify(origin, rootThread, url, target) {
   const toggle = button("展开对话详情");
   if (await toggle.isVisible()) await toggle.click();
   const section = page.getByRole("region", { name: "后台终端", exact: true });
+  const agents = page.getByRole("region", { name: "子代理", exact: true });
   const tasks = await until(
     () => report.lastList?.tasks?.length === 4 && report.lastList.tasks,
     "等待两个并行委派及各自子代理的四个原生终端",
   );
   await section.waitFor();
+  await agents.waitFor();
   for (const label of Object.values(assignmentLabels)) {
     const group = tasks.filter((task) => task.owner.label === label);
     assert.equal(group.length, 2);
@@ -256,13 +258,32 @@ async function verify(origin, rootThread, url, target) {
   await section.getByText("4 个运行中", { exact: true }).waitFor();
   report.mobile = await backgroundSidebarDom(page);
   assert.equal(report.mobile.viewport.width, 390);
+  assert.equal(report.mobile.siblingSections, true);
+  assert.equal(report.mobile.terminalsInAgentSection, 0);
+  assert.equal(report.mobile.agentsInTerminalSection, 0);
+  assert.equal(report.mobile.rows.length, 4);
+  assert.equal(report.mobile.agentRows.length, 2);
+  const delegationHeadings = report.mobile.headings.filter(
+    ({ kind }) => kind === "委派会话",
+  );
+  assert.equal(delegationHeadings.length, 2);
+  assert.ok(
+    delegationHeadings.every(({ detailsButton }) => detailsButton === null),
+  );
   assert(
-    report.mobile.headings.every(
-      ({ horizontalOverflow, lines }) => horizontalOverflow <= 1 && lines === 1,
+    [...report.mobile.headings, ...report.mobile.agentRows].every(
+      ({ ellipsis, lines, scrollable, noWrap }) =>
+        ellipsis && lines === 1 && !scrollable && noWrap,
     ),
   );
   await page.screenshot({ path: join(output, origin + "-mobile.png") });
   await page.setViewportSize({ width: 1400, height: 920 });
+  await agents
+    .getByRole("button", { name: new RegExp(assignmentLabels.A) })
+    .click();
+  await page.locator(".subagent-conversation[data-delegated]").waitFor();
+  report.delegationDetailsOpenedFromAgentSection = true;
+  await button("返回概览").click();
   const rowFor = (task) => {
     const group = section.getByRole("group", {
       name: "委派会话 " + task.owner.label,
@@ -317,11 +338,16 @@ async function verify(origin, rootThread, url, target) {
     await writeFile(join(cwd, "release-" + markers.get(key(task))), "");
   await section.waitFor({ state: "detached" });
   assert.equal((await listTasks()).tasks.length, 0);
+  for (const label of Object.values(assignmentLabels)) {
+    await agents.getByRole("button", { name: new RegExp(label) }).waitFor();
+  }
   report.naturalExit = {
     at: Date.now(),
     ...(await backgroundSidebarDom(page)),
   };
   assert.equal(report.naturalExit.composerCounter, undefined);
+  assert.equal(report.naturalExit.rows.length, 0);
+  assert.equal(report.naturalExit.agentRows.length, 2);
   await page.screenshot({ path: join(output, origin + "-after-exit.png") });
   await page.close();
   currentPage = null;
