@@ -71,13 +71,15 @@ npm run release:check
 
 每条用户可见变更在末尾括号内附对应提交及链接。发布重试验证覆盖同版本准备、部分附件上传、正式发布后响应中断及已发布附件保护；GitHub 操作使用模拟发布状态，真实附件在临时 npm prefix 验证安装。
 
-## 每周自动发布 patch
+## 自动发布 patch
 
-`Automatic patch releases` 在每小时第 16 分钟检查，默认分支 `main` 上包含 `CHANGELOG.md` 改动的推送也会触发检查。两种触发都从 GitHub 最新正式稳定版的 `published_at` 起算，满 7 天后才可准备自动 patch。每次手动或自动公开正式稳定版都会重新计时，草稿与预发布沿用原基准。最新正式版缺少有效发布时间时，检查会说明原因并跳过自动发布。GitHub 计划触发延迟或跳过时，满 7 天后的任意一次检查均可补跑。检查以最新正式版的标签提交为基线，远端 `main` 有新增提交且 CHANGELOG 未发布段含条目时才会准备 patch。 [GitHub Actions 计划触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+`Automatic patch releases` 在向默认分支 `main` 推送 `CHANGELOG.md` 改动时触发，也可在 Actions 中选择 `Run workflow` 手动预览。两种入口均以 GitHub 最新正式稳定版的 `published_at` 为起点。每次手动或自动公开正式稳定版都会重新计时，草稿与预发布沿用原基准。最新正式版缺少有效发布时间时，检查会说明原因并跳过自动发布。
 
-工作流沿用版本准备和检查命令，按 CHANGELOG 原文生成发布说明与提交链接。发布提交记录版本，并在 `Claudex-Auto-Release-Window` trailer 中记录作为窗口起点的正式版发布时间，再与附注标签一同原子推送。后续检查按主线发布提交识别该窗口已安排的版本，每个窗口最多准备一个自动 patch。工作流使用 `GITHUB_TOKEN` 显式按标签调用 `Publish release`，沿用现有构建、GitHub 附件校验和 npm 发布。准备后遇到远端更新时，下一次检查重新取基线。标签已推送但 GitHub Release 或 npm 发布尚未完成时，后续检查继续同一版本。
+满 7 天后，下一次包含 `CHANGELOG.md` 改动的 `main` 推送会检查发布资格。远端 `main` 相对最新正式版的标签提交有新增提交，且 `CHANGELOG.md` 未发布段含条目时，工作流才可准备自动 patch。手动运行只读预览，显示当前基线和跳过原因或候选版本，并验证主分支的推送连接。
 
-Actions 的 `Run workflow` 运行只读预览，显示当前基线和跳过原因或候选版本，并验证主分支的推送连接。要求指定版本和发布时间时使用单版本定时发布。
+工作流沿用版本准备和检查命令，按 `CHANGELOG.md` 原文生成发布说明与提交链接。发布提交记录版本，并在 `Claudex-Auto-Release-Window` trailer 中记录作为窗口起点的正式版发布时间，再与附注标签一同原子推送。后续检查按主线发布提交识别该窗口已安排的版本，每个窗口最多准备一个自动 patch。工作流使用 `GITHUB_TOKEN` 显式按标签调用 `Publish release`，沿用现有构建、GitHub 附件校验和 npm 发布。准备后遇到远端更新时，下一次符合触发条件的推送重新取基线。标签已推送但 GitHub Release 或 npm 发布尚未完成时，后续符合触发条件的推送继续同一版本。
+
+要求指定版本和发布时间时使用单版本定时发布。
 
 ## 单版本定时发布与正文同步
 

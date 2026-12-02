@@ -25,7 +25,7 @@ const manualRelease = {
 };
 const incidentCheck = "2026-11-28T04:46:13Z";
 
-test("最新正式版发布满 7 天即开放窗口，跨月补跑沿用同一起点", () => {
+test("最新正式版发布满 7 天即开放窗口，跨月检查沿用同一起点", () => {
   for (const [time, open] of [
     [incidentCheck, false],
     ["2026-11-29T02:45:11Z", false],
@@ -156,7 +156,7 @@ test("同一窗口保留后续变更，并优先恢复尚未公开的自动版�
   );
 });
 
-test("首次检查缺席后，真实提交与标签只推送一次，发布调用中断可恢复", (t) => {
+test("窗口开放后的推送只准备一次，发布调用中断后可恢复", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "claudex-web-auto-release-cli-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const project = join(dir, "main");
