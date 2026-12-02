@@ -70,6 +70,7 @@ export function sessionHistoryTurns(messages, session) {
               kind: "peer",
               from: peer.from.threadId,
               name: peer.from.title,
+              runtimeId: peer.from.runtimeId,
             },
           }
         : message;
@@ -141,6 +142,7 @@ export function convertMessage(
           ? projectClaudeConversationItem(item, {
               id: message.peerMessageId ?? message.uuid,
               threadId: message.origin.from,
+              runtimeId: message.origin.runtimeId,
             })
           : item,
       );

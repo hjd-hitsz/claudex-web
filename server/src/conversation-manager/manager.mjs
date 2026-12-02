@@ -1,10 +1,10 @@
-import {
-  decodeAddress,
-  externalId,
-  runtimeIdentity,
-  sameAddress,
-} from "./address.mjs";
-import { join, normalize } from "node:path";
+import { messageView, publicStatus, threadInfo } from "./message-view.mjs";
+import { resourceTarget } from "../../../shared/backend-identity.mjs";
+import { runtimeIdentity, sameAddress } from "./address.mjs";
+import { join } from "node:path";
+import { createConversationDirectory, deliveryBlock } from "./directory.mjs";
+import { projectMessageSources } from "./message-provenance.mjs";
+import { readConversation } from "./read-thread.mjs";
 import { createConversationGateway } from "./gateway.mjs";
 import { openConversationStore } from "./store.mjs";
 import {
@@ -27,52 +27,10 @@ const receiptStates = new Set([
   "unknown",
   "unconfirmed",
 ]);
-const publicStatus = (status) =>
-  status === "dispatching" ? "unknown" : status;
-const stringFilter = (value, query) =>
-  !query || value?.toLocaleLowerCase().includes(query.toLocaleLowerCase());
 const dispatchKey = ({ runtimeId, threadId }) =>
   JSON.stringify([runtimeId, threadId]);
 const replyPriority = (item) =>
   Number(item.status === "accepted" && !!item.replyTo);
-
-function threadInfo(thread, { runtimeId, threadId }) {
-  return {
-    runtimeId,
-    threadId,
-    title: thread?.title || "",
-    cwd: thread?.cwd || "",
-  };
-}
-
-function publicThread(thread) {
-  const { title, cwd } = threadInfo(thread, thread);
-  return { threadId: externalId(thread), title, cwd };
-}
-
-function view({
-  id,
-  requestId,
-  replyTo,
-  from,
-  to,
-  body,
-  acceptedAt,
-  status,
-  receipt,
-}) {
-  return {
-    messageId: id,
-    requestId,
-    replyTo,
-    from: publicThread(from),
-    to: publicThread(to),
-    body,
-    acceptedAt,
-    status: publicStatus(status),
-    receipt,
-  };
-}
 
 function validateKeys(args, fields) {
   if (
@@ -96,6 +54,11 @@ export function createConversationManager({
   const observe = createConversationActivity((runtimeId) =>
     store.activity(runtimeId),
   );
+  const directory = createConversationDirectory(
+    backends,
+    observe,
+    activitySource,
+  );
   const processing = new Map();
   const reconciliationDue = new Map();
   let closed = false;
@@ -113,6 +76,7 @@ export function createConversationManager({
     getAdapter,
     projectThread = (thread) => thread,
     delegation,
+    readHistory,
   ) {
     const runtimeId = runtimeIdentity(backend);
     for (const [id, entry] of backends)
@@ -123,6 +87,7 @@ export function createConversationManager({
       getAdapter,
       projectThread,
       delegation,
+      readHistory,
     };
     backends.set(runtimeId, entry);
     wake();
@@ -153,50 +118,6 @@ export function createConversationManager({
     return item;
   }
 
-  async function discover(caller, callerEntry, args) {
-    const scope = args.scope ?? "workspace";
-    const directoryFilter = scope === "global" ? args.cwd : undefined;
-    const project = (entry, thread) => {
-      const { folderPath } = entry.projectThread(thread);
-      return {
-        path:
-          folderPath || thread.cwd ? normalize(folderPath || thread.cwd) : "",
-        id: folderPath ? null : thread.projectId,
-      };
-    };
-    const workspace = project(callerEntry, caller);
-    const sameWorkspace = (thread) => {
-      const candidate = project(callerEntry, thread);
-      return (
-        (workspace.path && candidate.path === workspace.path) ||
-        (workspace.id && candidate.id === workspace.id)
-      );
-    };
-    const snapshot = await activitySource.snapshot();
-    const { runtimeId } = caller;
-    const result = await observe(callerEntry, runtimeId, snapshot);
-    const threads = result.threads
-      .filter(
-        (thread) =>
-          (thread.live || thread.status === "unknown") &&
-          thread.threadId !== caller.threadId &&
-          (scope === "global" || sameWorkspace(thread)) &&
-          stringFilter(thread.title, args.title) &&
-          (!directoryFilter || thread.cwd?.includes(directoryFilter)),
-      )
-      .map((thread) => ({
-        ...publicThread({ ...thread, runtimeId }),
-        status: thread.status,
-        ...(thread.activities.length > 1 && { activities: thread.activities }),
-      }));
-    current(caller.runtimeId, callerEntry);
-    return {
-      scope,
-      threads,
-      complete: snapshot.complete && result.complete,
-    };
-  }
-
   async function submit(sender, entry, adapter, callId, args) {
     const sending = args.action === "send";
     validateKeys(
@@ -216,10 +137,8 @@ export function createConversationManager({
     if (!sending && !args.replyTo) throw new Error("回复须提供原消息 ID");
     const replyTo = sending ? null : args.replyTo;
     const recipient = sending
-      ? decodeAddress(args.threadId)
+      ? directory.address(args.threadId)
       : participant(replyTo, sender, true).from;
-    if (sender.runtimeId !== recipient.runtimeId)
-      throw new Error("请选择同一后端的会话标识");
     if (sameAddress(sender, recipient)) throw new Error("请选择另一个会话");
     const summarize = (item) => {
       if (
@@ -240,17 +159,56 @@ export function createConversationManager({
     const source = await adapter.readThread(sender.threadId);
     if (!source) throw new Error("找不到发起工具调用的会话");
     current(sender.runtimeId, entry);
+    const target = backends.get(recipient.runtimeId);
+    const targetAdapter = target?.getAdapter();
+    const destination =
+      targetAdapter &&
+      (await targetAdapter
+        .readThread(recipient.threadId)
+        .catch(() => undefined));
+    current(sender.runtimeId, entry);
+    const concurrent = store.existing(sender, requestId);
+    if (concurrent) return summarize(concurrent);
     const item = store.insert(
       requestId,
       replyTo,
       threadInfo(source, sender),
-      threadInfo(recipient, recipient),
+      threadInfo(destination, recipient),
       args.body,
       args.expectReply === true,
     );
+    const currentTarget = backends.get(recipient.runtimeId);
+    const reason = !currentTarget?.enabled
+      ? "目标会话运行时已移除或停用"
+      : targetAdapter &&
+          currentTarget === target &&
+          target.getAdapter() === targetAdapter
+        ? destination === undefined
+          ? undefined
+          : deliveryBlock(destination)
+        : undefined;
+    if (
+      item.status === "accepted" &&
+      reason &&
+      !processing.has(dispatchKey(recipient))
+    ) {
+      store.update(item.id, "failed", { reason });
+      return summarize(store.get(item.id));
+    }
+    if (item.status === "accepted" && !currentTarget?.getAdapter())
+      store.update(item.id, "accepted", { reason: "目标会话运行时暂时离线" });
     wake(recipient);
     return summarize(item);
   }
+
+  const readHistory = (args, runtimeId) =>
+    readConversation(
+      directory,
+      { runtimeId },
+      args,
+      store.gatewayKey,
+      (page, address) => projectMessageSources(page, address, store),
+    );
 
   async function invoke(runtimeId, context, name, input, boundEntry) {
     const entry = boundEntry ?? backends.get(runtimeId);
@@ -272,7 +230,20 @@ export function createConversationManager({
       const caller = await adapter.readThread(actor.threadId);
       if (!caller) throw new Error("找不到发起工具调用的会话");
       current(runtimeId, entry);
-      return discover({ ...caller, ...actor }, entry, args);
+      const result = await directory.discover(
+        { ...caller, ...actor },
+        entry,
+        args,
+      );
+      current(runtimeId, entry);
+      return result;
+    }
+    if (name === "read_thread") {
+      if (!(await adapter.readThread(actor.threadId)))
+        throw new Error("找不到发起工具调用的会话");
+      const result = await readHistory(args, actor.runtimeId);
+      current(runtimeId, entry);
+      return result;
     }
     if (args.action === "send" || args.action === "reply")
       return submit(actor, entry, adapter, context.callId, args);
@@ -281,8 +252,8 @@ export function createConversationManager({
       if (!args.messageId) throw new Error("查询状态须提供消息 ID");
       const item = participant(args.messageId, actor);
       return {
-        ...view(item),
-        replies: store.replies(item.id).map(view),
+        ...messageView(item),
+        replies: store.replies(item.id).map(messageView),
       };
     }
     if (args.action === "stop_waiting" || args.action === "stop_tracking") {
@@ -314,7 +285,7 @@ export function createConversationManager({
       throw new Error("收件箱游标无效");
     const records = store.inbox(actor, cursor, limit + 1);
     return {
-      messages: records.slice(0, limit).map(view),
+      messages: records.slice(0, limit).map(messageView),
       nextCursor:
         records.length > limit ? String(records[limit - 1].sequence) : null,
     };
@@ -348,9 +319,10 @@ export function createConversationManager({
             entry.getAdapter() !== adapter
           )
             return;
-          if (!target) {
+          const reason = deliveryBlock(target);
+          if (reason) {
             store.update(item.id, "failed", {
-              reason: "目标会话已关闭或无法接收消息",
+              reason,
             });
             continue;
           }
@@ -406,6 +378,16 @@ export function createConversationManager({
     timer = undefined;
     immediateScan = false;
     if (closed || !store) return;
+    for (const item of store.pendingOutside(
+      [...backends].filter(([, entry]) => entry.enabled).map(([id]) => id),
+    )) {
+      if (processing.has(dispatchKey(item.to))) continue;
+      store.update(item.id, "failed", {
+        ...item.receipt,
+        reason: "目标会话运行时已移除或停用",
+      });
+      reconciliationDue.delete(item.id);
+    }
     let pending = false;
     for (const [runtimeId, entry] of backends) {
       const targets = Map.groupBy(
@@ -413,7 +395,7 @@ export function createConversationManager({
         (record) => record.to.threadId,
       );
       if (targets.size) pending = true;
-      if (!entry.getAdapter()) continue;
+      if (!entry.enabled || !entry.getAdapter()) continue;
       for (const [target, items] of targets) {
         const key = dispatchKey({ runtimeId, threadId: target });
         if (processing.has(key)) continue;
@@ -423,7 +405,7 @@ export function createConversationManager({
           .catch(reportError)
           .finally(() => {
             processing.delete(key);
-            if (state.rescan) wake();
+            if (state.rescan || backends.get(runtimeId) !== entry) wake();
           });
       }
     }
@@ -454,6 +436,25 @@ export function createConversationManager({
 
   return {
     bindBackend,
+    readHistory,
+    projectSources: (value, backend, threadId, turnId) =>
+      threadId && store
+        ? projectMessageSources(
+            value,
+            {
+              runtimeId: runtimeIdentity(backend),
+              threadId: resourceTarget(threadId, backend.id).nativeId,
+            },
+            store,
+            turnId,
+          )
+        : value,
+    catalogRecord: directory.catalogRecord,
+    async resolve(value, backendId) {
+      const address = directory.address(value, directory.runtime(backendId));
+      const { entry, thread } = await directory.read(address);
+      return directory.describe(entry, address.runtimeId, thread);
+    },
     wake,
     wakeThread,
     onNotification: (message) =>

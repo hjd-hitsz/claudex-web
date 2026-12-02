@@ -107,6 +107,7 @@ export function createAcpClient({
 
   return {
     exited,
+    pid: child.pid,
     get closed() {
       return closed;
     },

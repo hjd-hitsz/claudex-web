@@ -2,8 +2,11 @@ import { readPromptSections } from "../../prompts.mjs";
 import { createInterface } from "node:readline";
 import {
   delegationStepTool,
+  peerConversationTools,
   delegationStepToolName,
 } from "../../conversation-manager/tools.mjs";
+import { conversationCollaborationInstructions } from "../../conversation-manager/instructions.mjs";
+import { agyConversationServerName } from "./conversation-delivery.mjs";
 import { connectIpc } from "./worker-ipc.mjs";
 import { archivedToolOutput } from "./archived-tool-output.mjs";
 
@@ -18,6 +21,8 @@ function reply(packet, written) {
   );
 }
 function tool(backend) {
+  const peer = peerConversationTools.find(({ name }) => name === backend);
+  if (peer) return { ...peer, _meta: { "antigravity/alwaysLoad": true } };
   if (backend === delegationStepToolName)
     return { ...delegationStepTool, _meta: { "antigravity/alwaysLoad": true } };
   if (backend === archivedToolOutput.name)
@@ -74,6 +79,9 @@ createInterface({ input: process.stdin })
           result: {
             protocolVersion: params.protocolVersion,
             capabilities: { tools: { listChanged: true } },
+            instructions: conversationCollaborationInstructions(
+              agyConversationServerName,
+            ),
             serverInfo: { name: "claudex-delegation", version: "1" },
           },
         });

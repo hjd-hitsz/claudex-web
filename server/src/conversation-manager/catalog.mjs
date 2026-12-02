@@ -36,3 +36,58 @@ export async function listBackendThreads(
   }
   return { data: [], nextCursor: null, backendErrors: errors };
 }
+
+export async function listReferenceThreads(
+  params,
+  { instances, call, conversations },
+) {
+  const [activity, pages] = await Promise.all([
+    conversations.listActivity(),
+    Promise.allSettled(
+      [...instances.values()]
+        .filter(
+          ({ backend, adapter, changing }) =>
+            backend.enabled && adapter?.ready && !changing,
+        )
+        .map(async (entry) => {
+          const { data } = await call(entry, "thread/list", {
+            limit: 25,
+            archived: false,
+            ...(params.query && { searchTerm: params.query.slice(0, 256) }),
+          });
+          if (instances.get(entry.backend.id) !== entry || entry.changing)
+            throw new Error("目标会话运行时已变更");
+          return data
+            .map((thread) =>
+              conversations.catalogRecord(thread, entry.backend.id),
+            )
+            .filter(({ archived }) => !archived);
+        }),
+    ),
+  ]);
+  const byId = new Map(
+    activity.activities.map(({ threadId, ...status }) => [threadId, status]),
+  );
+  return {
+    data: pages.flatMap((page) =>
+      page.status === "fulfilled"
+        ? page.value.map((thread) => ({ ...thread, ...byId.get(thread.id) }))
+        : [],
+    ),
+    complete:
+      activity.complete && pages.every(({ status }) => status === "fulfilled"),
+  };
+}
+
+export function conversationCatalogRequests(
+  conversations,
+  instances,
+  call,
+  method,
+  params,
+) {
+  if (method === "lan/conversations/resolve")
+    return conversations.resolve(params.address);
+  if (method === "lan/conversations/directory")
+    return listReferenceThreads(params, { instances, call, conversations });
+}

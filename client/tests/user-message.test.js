@@ -1,3 +1,4 @@
+import { formatReferenceContext } from "../../shared/conversation-reference-context.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { annotationMessage } from "../src/domain/annotations.js";
@@ -66,4 +67,28 @@ test("普通路径、协议示例和损坏封装保留可读正文", () => {
     "# Response annotations:\n<response-annotations>broken</response-annotations>",
   ])
     assert.equal(parseUserMessage([{ type: "text", text }]).text, text);
+});
+
+test("快照和旧地址别名留在模型输入中，回显只保留用户自己的引用", () => {
+  const link = "[方案](<thread://backend:claude:old>)";
+  const text = formatReferenceContext(
+    [
+      {
+        threadId: "conversation:" + "b".repeat(32) + ":b2xk",
+        name: "方案",
+        aliases: ["backend:claude:old"],
+        body: "用户：旧问题，另见 [其他对话](<thread://nested>)",
+        truncated: false,
+      },
+    ],
+    "使用 read_thread 翻页",
+  );
+  assert.equal(
+    parseUserMessage([
+      { type: "text", text: link },
+      { type: "text", text },
+    ]).text,
+    link,
+  );
+  assert.equal(parseUserMessage([{ type: "text", text }]).text, text);
 });

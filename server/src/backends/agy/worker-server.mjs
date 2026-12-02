@@ -24,11 +24,13 @@ const subscribers = new Set();
 const clients = new Set();
 let closing = false;
 let requests = 0;
+let conversationEndpoint;
 const service = createAgyAdapter({
   backend,
   config,
   version,
   socket: path,
+  conversationEndpoint: () => conversationEndpoint,
   emit: (event) => {
     for (const socket of subscribers) sendIpc(socket, { event });
   },
@@ -44,12 +46,26 @@ async function dispatch(socket, method, params) {
     await initialized;
     const state = await service.state();
     state.params.pid = process.pid;
+    state.params.conversationProtocol = 1;
     return state;
   }
   if (method === "mcp/ready") return service.execution.mcpReady(params);
   if (method === "mcp/list") return service.execution.list(params);
   if (method === "mcp/call") return service.execution.invoke(params);
   if (closing) throw new Error("agy 服务正在停止");
+  if (method === "conversation/connect") {
+    conversationEndpoint = params;
+    return {};
+  }
+  if (method.startsWith("conversation/")) {
+    await initialized;
+    const tools = service.conversationManager;
+    if (method === "conversation/list") return tools.observeThreads();
+    if (method === "conversation/read")
+      return tools.readThread(params.threadId);
+    if (method === "conversation/deliver") return tools.deliver(params);
+    if (method === "conversation/reconcile") return tools.reconcile(params);
+  }
   if (method === "configure") {
     service.configure(params.backend);
     return service.state();

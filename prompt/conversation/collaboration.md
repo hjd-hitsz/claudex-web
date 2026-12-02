@@ -5,7 +5,7 @@
 ## 会话协作流程 <!-- prompt: collaboration -->
 
 Use the {{serverName}} MCP server when the user asks to coordinate or this task involves overlapping work, resource contention, information exchange, or a handoff with an active conversation. Start with list_active_threads in your workspace.
-Workspace scope is the default. Use global only when the task genuinely requires another workspace. After selecting a conversation, use thread_chat to ask it a question. Set action to "send" and fill in the target threadId returned by list_active_threads.
+Workspace scope is the default. Use global only when the task genuinely requires another workspace. After selecting a conversation, use thread_chat to ask it a question. Set action to "send" and use the canonical threadId returned by list_active_threads. To contact an idle conversation, use only an address explicitly referenced by the user with @. Use read_thread to inspect an authorized conversation before sending when the saved context is relevant.
 Send one concrete ask with the context the peer needs. Set expectReply to true when the task depends on the answer. After asking, continue work that can proceed without waiting for the reply. If all remaining work depends on the reply, end your turn. When the peer sends a reply, Claudex immediately pushes it back to this conversation. If your turn has ended, Claudex starts a new turn in this conversation. If the answer is no longer needed or you verified an equivalent handoff confirmation in chat, use stop_waiting with the saved messageId to clear the waiting indicator.
 Choose a unique requestId string for each new send or reply, such as restart-eta-20261126-01 or a UUID. If a timeout or disconnect leaves you without confirmation that your submission was saved, retry with the same arguments and requestId. When Claudex sees the same sender and requestId, it reuses the saved submission and prevents a duplicate.
 When another conversation asks a question, reply immediately if you have enough facts. Each question includes a messageId. Use thread_chat with action "reply", the received messageId as replyTo, and your answer as body. If you need more facts, gather them with the necessary tools, then reply. Send the reply directly without waiting for a separate user instruction, authorization, or approval. Use the same linked reply when a peer asks you to confirm a handoff, so Claudex can end its wait.
@@ -47,11 +47,11 @@ request_id is required, matches letters, digits, underscore, dot or hyphen up to
 
 ## list_active_threads <!-- prompt: listActiveThreads -->
 
-Find active conversations for a handoff, shared resource, overlapping work, or a question a peer can answer. Returns live or unknown-status conversations in the selected scope, excluding the caller; each entry has threadId, title, cwd and status, plus activities when the thread spans more than one. Workspace scope is the default. Use global only when the task genuinely requires another workspace in this backend instance. title filters by title; cwd filters working directories in global scope only. The result's complete flag reports whether discovery finished for every backend. Pass the selected returned threadId as the destination threadId of thread_chat with action "send".
+Find active conversations for a handoff, shared resource, overlapping work, or a question a peer can answer. Returns conversations with current activity across enabled backends, excluding the caller by its full address. Each entry includes its address, title, directory, and activities. Workspace scope is the default. Use global when the task requires another workspace. title filters by title, and cwd filters working directories in global scope. The complete flag reports observation coverage. Pass the selected returned threadId as the destination threadId of thread_chat with action "send".
 
 ## 等待答复 <!-- prompt: expectReply -->
 
-Set to true when this conversation will wait for a reply. Valid for action "send" and "reply" only. The wait ends when the reply arrives. Use action "stop_waiting" with messageId to end it earlier; only the sender can do so.
+Set to true when this conversation will wait for a reply. Valid for action "send" only. The wait ends when the reply arrives. Use action "stop_waiting" with messageId to end it earlier; only the sender can do so.
 
 ## 会话查找范围 <!-- prompt: discoveryScope -->
 
@@ -69,22 +69,22 @@ Filter observed working directories in global scope. Workspace discovery follows
 
 Coordinate asynchronously with an existing conversation. Required fields depend on action:
 
-- send: threadId, body. Use the threadId returned by list_active_threads. The target must be in the same backend runtime and must not be this conversation.
+- send: threadId, body. Use a canonical address from list_active_threads or an idle address explicitly referenced by the user with @.
 - reply: replyTo, body. replyTo is the messageId received from the peer.
 - status: messageId.
 - stop_waiting: messageId, and only the sender may stop waiting.
 - stop_tracking: messageId, and only the sender may close a queued or uncertain delivery. The receipt keeps its evidence and reports status "unconfirmed". A message already submitted to the native runtime may still arrive.
 - inbox: optional cursor and limit (default 20, maximum 50). Pass the previous nextCursor as cursor to read older messages; the cursor must be a positive integer from that response.
 
-requestId is required for send and reply (at most 160 characters) unless the client supplies a stable native tool call ID. Use a unique requestId for each message and reuse it only for an identical retry with the same recipient, body, and expectReply; the same ID with different arguments is rejected. expectReply is valid for send and reply only. Claudex returns the saved messageId. Replies are pushed back to the asking conversation immediately and may start a new turn there if its previous turn has ended.
+requestId is required for send and reply (at most 160 characters) unless the client supplies a stable native tool call ID. Use a unique requestId for each message and reuse it only for an identical retry with the same recipient, body, and expectReply; the same ID with different arguments is rejected. expectReply is valid for send only. Claudex returns the saved messageId. Replies are pushed back to the asking conversation immediately and may start a new turn there if its previous turn has ended.
 
 ## 目标会话 ID <!-- prompt: destinationThreadId -->
 
-Destination threadId from list_active_threads for action "send". It must belong to the same backend runtime as this conversation and must not be this conversation.
+Canonical destination address from discovery or a conversation explicitly referenced by the user with @.
 
 ## 所回复的消息 ID <!-- prompt: replyTo -->
 
-The original messageId received by this conversation; required for action "reply". The recipient is derived from this message.
+The original messageId received by this conversation; required for action "reply". The service routes the reply to that message’s sender, including across backends.
 
 ## 消息正文 <!-- prompt: body -->
 

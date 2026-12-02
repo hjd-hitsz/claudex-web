@@ -91,6 +91,11 @@ export async function openConversationStore(directory) {
     SELECT * FROM messages WHERE recipient_runtime = ? AND recipient = ? AND sequence < ?
     ORDER BY sequence DESC LIMIT ?
   `);
+  const delivery = db.prepare(`
+    SELECT * FROM messages WHERE recipient_runtime = ? AND recipient = ?
+      AND json_extract(receipt, '$.evidence.turnId') = ?
+      AND json_extract(receipt, '$.evidence.itemId') = ?
+  `);
   const replies = db.prepare(
     "SELECT * FROM messages WHERE reply_to = ? ORDER BY sequence",
   );
@@ -98,6 +103,11 @@ export async function openConversationStore(directory) {
     SELECT * FROM messages
     WHERE recipient_runtime = ? AND status IN ('accepted', 'queued', 'unknown')
     ORDER BY sequence
+  `);
+  const pendingOutside = db.prepare(`
+    SELECT * FROM messages
+    WHERE recipient_runtime NOT IN (SELECT value FROM json_each(?))
+      AND status IN ('accepted', 'queued', 'unknown')
   `);
   const activity = db.prepare(`
     SELECT recipient AS threadId, 'collaborating' AS activity FROM messages
@@ -201,8 +211,14 @@ export async function openConversationStore(directory) {
       inbox
         .all(recipient.runtimeId, recipient.threadId, cursor, limit)
         .map(record),
+    delivery: ({ runtimeId, threadId }, turnId, itemId) => {
+      const rows = delivery.all(runtimeId, threadId, turnId, itemId);
+      return rows.length === 1 ? record(rows[0]) : null;
+    },
     replies: (id) => replies.all(id).map(record),
     pending: (runtime) => pending.all(runtime).map(record),
+    pendingOutside: (runtimes) =>
+      pendingOutside.all(JSON.stringify(runtimes)).map(record),
     activity: (runtime) => activity.all({ runtime }),
     stopWaiting: (id) => stopWaiting.run(id),
     close: () => db.close(),

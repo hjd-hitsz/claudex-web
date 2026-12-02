@@ -5,6 +5,7 @@ import {
   deliverySnippet,
 } from "../../../../shared/delivery-summary.mjs";
 import { RichText } from "../markdown/rich-text.jsx";
+import { openConversationReference } from "./open-reference.js";
 import { DeliverySummary } from "./delivery-summary.jsx";
 
 export function PeerMessage({ item, cwd }) {
@@ -33,6 +34,17 @@ export function PeerMessage({ item, cwd }) {
         {expanded && (
           <>
             <div className="delivery-summary-status">消息 {item.messageId}</div>
+            {item.from.conversationId && (
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={() =>
+                  openConversationReference(item.from.conversationId)
+                }
+              >
+                打开发送方会话
+              </button>
+            )}
             <RichText text={item.body} cwd={cwd} />
           </>
         )}

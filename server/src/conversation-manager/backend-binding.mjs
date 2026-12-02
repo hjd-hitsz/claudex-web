@@ -6,6 +6,7 @@ export function bindConversationTools(
   folders,
   isOpen,
   delegation,
+  readHistory,
 ) {
   const { backend } = entry;
   return manager?.bindBackend(
@@ -21,5 +22,6 @@ export function bindConversationTools(
         id: resourceId(backend.id, thread.threadId),
       }),
     delegation,
+    readHistory,
   );
 }

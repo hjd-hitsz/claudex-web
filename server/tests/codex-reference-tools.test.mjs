@@ -1,56 +1,60 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  referenceToolParams,
-  readReferenceThread,
-} from "../src/backends/codex/reference-tools.mjs";
+import { referenceToolParams } from "../src/backends/codex/reference-tools.mjs";
+import { readConversation } from "../src/conversation-manager/read-thread.mjs";
+import { createConversationDirectory } from "../src/conversation-manager/directory.mjs";
 
-test("只读引用配置覆盖新建、恢复和分支，并保留使用者配置", () => {
-  const params = {
-    cwd: "/workspace",
-    config: {
-      model: "custom",
-      "mcp_servers.existing": { command: "existing" },
-    },
+test("Codex 引用保留旧 MCP 名称并使用认证网关", () => {
+  const params = { cwd: "/workspace", config: { model: "custom" } };
+  const endpoint = {
+    socketPath: "/test.sock",
+    runtimeId: "test",
+    token: "fixture",
   };
   for (const method of ["thread/start", "thread/resume", "thread/fork"]) {
-    const result = referenceToolParams(method, params, {
-      upstreamUrl: "wss://example.test/native",
-    });
-    assert.equal(result.cwd, params.cwd);
+    const result = referenceToolParams(method, params, endpoint);
+    const mcp = result.config["mcp_servers.claudex_references"];
     assert.equal(result.config.model, "custom");
-    assert.deepEqual(result.config["mcp_servers.existing"], {
-      command: "existing",
-    });
     assert.equal(
-      result.config["mcp_servers.claudex_references"].env
-        .CLAUDEX_REFERENCE_UPSTREAM,
-      "wss://example.test/native",
+      mcp.env.CLAUDEX_CONVERSATION_ENDPOINT,
+      JSON.stringify(endpoint),
     );
-    assert(
-      result.config["mcp_servers.claudex_references"].args[0].endsWith(
-        "/reference-mcp.mjs",
-      ),
-    );
+    assert(mcp.args[0].endsWith("/reference-mcp.mjs"));
   }
-  assert.equal(referenceToolParams("thread/read", params, {}), params);
-  assert.equal(params.config["mcp_servers.claudex_references"], undefined);
+  assert.equal(referenceToolParams("thread/read", params, endpoint), params);
 });
 
-test("read_thread 只读取同后端消息，分页按时间正序并保留原生游标", async () => {
+test("跨运行时只读历史、原生 ID 兼容与游标隔离", async () => {
+  const codes = { codex: "a".repeat(32), claude: "b".repeat(32) };
   const calls = [];
-  const result = await readReferenceThread(
-    async (method, params) => {
-      calls.push([method, params]);
-      if (method === "thread/read")
-        return { thread: { id: "saved", name: "参考会话", cwd: "/workspace" } };
+  const backends = new Map(
+    Object.entries(codes).map(([backendId, runtimeId]) => [
+      runtimeId,
+      {
+        backendId,
+        enabled: true,
+        getAdapter: () => adapter,
+      },
+    ]),
+  );
+  const adapter = {
+    readThread: async (threadId) => ({
+      threadId,
+      title: "参考会话",
+      cwd: "/workspace",
+    }),
+    readHistory: async (params) => {
+      calls.push(params);
       return {
         data: [
           {
             id: "new",
             items: [
-              { type: "reasoning", text: "内部" },
-              { type: "agentMessage", text: "新正文" },
+              { type: "reasoning", text: "内部推理" },
+              { type: "mcpToolCall", result: "私有工具结果" },
+              { type: "functionCallOutput", output: "原始函数结果" },
+              { type: "agentMessage", text: "答案" },
+              { type: "peerMessage", body: "来信", output: "原始信封" },
             ],
           },
           {
@@ -58,44 +62,56 @@ test("read_thread 只读取同后端消息，分页按时间正序并保留原�
             items: [
               {
                 type: "userMessage",
-                content: [{ type: "text", text: "旧正文" }],
+                content: [{ type: "text", text: "问题" }],
               },
             ],
           },
         ],
-        nextCursor: "older",
+        nextCursor: params.cursor ? null : "native-older",
       };
     },
-    { threadId: "saved", turnLimit: 2, cursor: "page" },
+  };
+  const directory = createConversationDirectory(backends);
+  const actor = { runtimeId: codes.codex };
+  const key = Buffer.from("isolated-fixture");
+  const page = await readConversation(
+    directory,
+    actor,
+    { threadId: "backend:claude:same" },
+    key,
   );
-  assert.equal(result.nextCursor, "older");
+  assert.match(page.threadId, new RegExp(codes.claude));
   assert.deepEqual(
-    result.turns.map((turn) => turn.id),
+    page.turns.map(({ id }) => id),
     ["old", "new"],
   );
-  assert.deepEqual(result.turns[1].items, [
-    { type: "agentMessage", text: "新正文" },
-  ]);
-  assert.equal(calls[1][1].cursor, "page");
-  assert.equal(calls[1][1].itemsView, "full");
-  await assert.rejects(
-    readReferenceThread(null, { threadId: "backend:claude:saved" }),
-    /同一 Codex 后端/,
-  );
-  await assert.rejects(
-    readReferenceThread(null, { threadId: "saved", turnLimit: 0 }),
-    /1～100/,
-  );
-});
-
-test("原生读取错误直接返回，不替换为另一会话或空结果", async () => {
-  await assert.rejects(
-    readReferenceThread(
-      async () => {
-        throw new Error("历史读取失败");
+  assert.deepEqual(
+    page.turns.flatMap(({ items }) => items),
+    [
+      { type: "userMessage", content: [{ type: "text", text: "问题" }] },
+      { type: "agentMessage", text: "答案" },
+      {
+        type: "peerMessage",
+        body: "来信",
+        from: undefined,
+        messageId: undefined,
+        replyTo: undefined,
       },
-      { threadId: "saved" },
-    ),
-    /历史读取失败/,
+    ],
   );
+  assert(
+    !/内部推理|私有工具结果|原始函数结果|原始信封/.test(JSON.stringify(page)),
+  );
+  for (const args of [
+    { threadId: "same", cursor: page.nextCursor },
+    { threadId: page.threadId, cursor: page.nextCursor, turnLimit: 11 },
+  ])
+    await assert.rejects(readConversation(directory, actor, args, key), /游标/);
+  await readConversation(
+    directory,
+    actor,
+    { threadId: page.threadId, cursor: page.nextCursor },
+    key,
+  );
+  assert.equal(calls[1].cursor, "native-older");
 });

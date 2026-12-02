@@ -1,6 +1,6 @@
 import { InlineReference } from "../../ui/inline-reference.jsx";
 import { inlineReference } from "../../domain/inline-references.js";
-import { openThread } from "../../store.js";
+import { openConversationReference } from "./open-reference.js";
 import { textReferences } from "../../domain/inline-references.js";
 import { pathIcon } from "../../ui/path-icon.jsx";
 import React from "react";
@@ -50,7 +50,7 @@ export function Content({ content, cwd }) {
           <InlineReference
             key={i}
             reference={inlineReference(c.path, c.name)}
-            onOpen={() => openThread(c.path.slice(9))}
+            onOpen={() => openConversationReference(c.path.slice(9))}
           />
         ) : c.type === "skill" &&
           !textReferences(parsed.text).some(

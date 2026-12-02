@@ -1,3 +1,7 @@
+import {
+  legacyReferenceSnapshot,
+  readReferenceContext,
+} from "../../../shared/conversation-reference-context.mjs";
 import { referencePrompt } from "./prompt-text.js";
 import {
   textReferences,
@@ -27,8 +31,18 @@ export function parseUserMessage(content = []) {
     codeAttachments = new Map(),
     attachments = [];
   const inline = content
-    .filter((part) => part.type === "text")
+    .filter((part) => part.type === "text" && !readReferenceContext(part.text))
     .flatMap((part) => textReferences(part.text || ""));
+  const threadIds = new Set([
+    ...inline
+      .filter(({ kind }) => kind === "thread")
+      .map(({ threadId }) => threadId),
+    ...content
+      .filter(
+        ({ type, path }) => type === "mention" && path?.startsWith("thread://"),
+      )
+      .map(({ path }) => path.slice(9)),
+  ]);
   for (const [index, part] of content.entries()) {
     const codeAttachment = readCodeLineAttachment(part, index);
     if (codeAttachment) {
@@ -53,10 +67,15 @@ export function parseUserMessage(content = []) {
       isThreadReferenceInstruction(part.text, inline)
     )
       continue;
-    const snapshot =
-      /^引用会话：([^\n]+)\n会话 ID：([^\n]+)\n以下为(?:选择引用|提交)时的已保存对话正文：\n/.exec(
-        part.text || "",
-      );
+    const context = readReferenceContext(part.text);
+    if (
+      context?.every(
+        ({ threadId, aliases }) =>
+          threadIds.has(threadId) || aliases.some((id) => threadIds.has(id)),
+      )
+    )
+      continue;
+    const snapshot = legacyReferenceSnapshot(part.text);
     if (
       snapshot &&
       inline.some(

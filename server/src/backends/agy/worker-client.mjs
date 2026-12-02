@@ -10,6 +10,7 @@ export function createAgyWorkerAdapter({
   version,
   send,
   broadcast,
+  conversationToolEndpoint,
 }) {
   let backend = initialBackend;
   const location = workerLocation(backend.stateDir);
@@ -105,12 +106,32 @@ export function createAgyWorkerAdapter({
     });
     try {
       const snapshot = await peer.call("state");
+      if (
+        conversationToolEndpoint &&
+        snapshot.params.conversationProtocol !== 1
+      ) {
+        publish(snapshot);
+        const exited = new Promise((resolve) =>
+          peer.socket.once("close", resolve),
+        );
+        await peer.call("shutdown");
+        await exited;
+        clearTimeout(reconnect);
+        reconnect = undefined;
+        return open();
+      }
+      if (conversationToolEndpoint)
+        await peer.call("conversation/connect", conversationToolEndpoint);
       if (connection === peer) publish(snapshot);
     } catch (error) {
       peer.close();
       throw error;
     }
   }
+  const conversation = (method, params) => {
+    if (!connection) throw new Error("agy 执行服务暂时离线");
+    return connection.call("conversation/" + method, params);
+  };
   function connect() {
     if (closed) return Promise.resolve();
     if (connecting) return connecting;
@@ -132,6 +153,12 @@ export function createAgyWorkerAdapter({
     },
     state: () => state,
     connect,
+    conversationManager: {
+      observeThreads: () => conversation("list"),
+      readThread: (threadId) => conversation("read", { threadId }),
+      deliver: (envelope) => conversation("deliver", envelope),
+      reconcile: (envelope) => conversation("reconcile", envelope),
+    },
     async configure(next) {
       backend = {
         ...backend,

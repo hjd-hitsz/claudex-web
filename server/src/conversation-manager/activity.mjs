@@ -103,7 +103,11 @@ function backendFacts(entry, runtimeId, snapshot, peers) {
   }
   for (const { threadId, sourceRuntime } of snapshot.delegations) {
     const { backendId, nativeId } = resourceTarget(threadId);
-    if (backendId === entry.backendId && sourceRuntime === runtimeId)
+    if (
+      backendId === entry.backendId &&
+      (sourceRuntime === runtimeId ||
+        (backendId === "agy" && sourceRuntime == null))
+    )
       addFact(facts, nativeId, "delegating");
   }
   for (const { threadId, activity } of peers(runtimeId))
@@ -171,9 +175,12 @@ export async function listConversationActivities(backends, observe, snapshot) {
     for (const record of result.value.threads)
       threads.set(resourceId(entry.backendId, record.threadId), record);
   }
-  // The ACP backend exposes runtime and delegation facts without a peer MCP adapter.
+  // State-only bridges can display ACP activity before binding a worker.
+  const hasAgy = [...backends.values()].some(
+    ({ backendId }) => backendId === "agy",
+  );
   for (const [threadId, facts] of snapshot.facts)
-    if (resourceTarget(threadId).backendId === "agy")
+    if (!hasAgy && resourceTarget(threadId).backendId === "agy")
       threads.set(
         threadId,
         projectConversationActivity({ status: "idle" }, facts),

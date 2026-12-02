@@ -1,5 +1,6 @@
 import React from "react";
-import { openThread, set, useStoreSelector } from "../../store.js";
+import { openConversationReference } from "../conversation/open-reference.js";
+import { set, useStoreSelector } from "../../store.js";
 import { localImagePath } from "../../domain/image-source.js";
 import { pathIcon } from "../../ui/path-icon.jsx";
 import {
@@ -44,7 +45,7 @@ export function MessageLink({
         reference={reference}
         onOpen={() =>
           reference.kind === "thread"
-            ? openThread(reference.threadId)
+            ? openConversationReference(reference.threadId)
             : reference.path.startsWith("skill://")
               ? set({ modal: { type: "skills" } })
               : set({

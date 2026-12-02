@@ -1,3 +1,4 @@
+import { acpProcessIdentity } from "./conversation-delivery.mjs";
 import { flushAcpMessage } from "./acp-events.mjs";
 import { applyAcpSelection } from "./acp-models.mjs";
 import { agyTokenUsage, countAgyCompactions } from "./context-usage.mjs";
@@ -63,6 +64,8 @@ export function createAgyTurns({
         checkpointPending,
         historyPending,
       } = await compileAgyPrompt(session, blocks, activity, repair, execution);
+      const processStart =
+        record.peerPrompt && (await acpProcessIdentity(entry.client.pid));
       const submitted = await store.change((data) => {
         if (activity.cancelled) return false;
         const notice = data.notices[record.noticeId];
@@ -79,12 +82,24 @@ export function createAgyTurns({
         s.nativeId = entry.nativeId;
         s.model = entry.config.model || s.model;
         s.effort = entry.config.effort || s.effort;
+        if (record.peerPrompt) {
+          s.peerDeliveries ??= {};
+          s.peerDeliveries[record.id] = {
+            nativeId: entry.nativeId,
+            pid: entry.client.pid,
+            processStart,
+            prompt: record.peerPrompt,
+          };
+          s.turns = s.turns.filter(({ id }) => id !== record.id);
+        }
         s.turns.push(turn);
         if (record.noticeId) notice.status = "submitting";
         return true;
       });
       if (!submitted || activity.cancelled) {
-        ignored = Boolean(record.noticeId && !submitted);
+        ignored = Boolean((record.noticeId || record.peerPrompt) && !submitted);
+        if (record.peerPrompt)
+          accepted?.reject(new Error("agy 会话提交已中断"));
         turn.status = "interrupted";
         return { turn };
       }
@@ -113,6 +128,7 @@ export function createAgyTurns({
       );
       const result = await activity.run.done;
       activity.promptUsage = result.usage;
+      activity.peerAccepted = Boolean(record.peerPrompt);
       activity.submitted = false;
       activity.historyAccepted =
         historyPending && result.stopReason === "end_turn";
@@ -177,6 +193,8 @@ export function createAgyTurns({
             const index = s.turns.findIndex(({ id }) => id === turn.id);
             if (index === -1) s.turns.push(turn);
             else s.turns[index] = turn;
+            if (activity.peerAccepted)
+              s.peerDeliveries[record.id].confirmed = true;
             s.updatedAt = turn.completedAt;
             if (activity.contextAccepted) delete s.nativeContextPending;
             if (activity.historyAccepted) delete s.historyReplay;

@@ -33,6 +33,7 @@ export function mapResult(value, backendId, method, context = "") {
   if (Array.isArray(value))
     return value.map((entry) => mapResult(entry, backendId, method, context));
   if (!value || typeof value !== "object") return value;
+  if (value.type === "peerMessage") return value;
   const result = {};
   for (const [name, entry] of Object.entries(value)) {
     if (threadFields.has(name) || name === "processId" || name === "requestId")

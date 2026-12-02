@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 
 if (process.argv.includes("--version")) {
@@ -140,6 +140,11 @@ async function handle({ method, params: p }) {
         if (error.code !== "ENOENT") throw error;
         return [];
       });
+    if (method === "session/load" && process.env.AGY_PEER_OPERATIONS)
+      await appendFile(
+        process.env.AGY_PEER_OPERATIONS,
+        JSON.stringify({ method, sessionId }) + "\n",
+      );
     if (method === "session/load")
       for (const { content, reply } of items) {
         text(sessionId, content, "user_message_chunk");
@@ -186,6 +191,22 @@ async function handle({ method, params: p }) {
   const record = { content };
   session.items.push(record);
   await writeFile(session.history, JSON.stringify(session.items));
+  if (
+    process.env.AGY_PEER_OPERATIONS &&
+    content.startsWith("Claudex thread_chat message ")
+  ) {
+    const { tools } = await session.mcp.ready;
+    await appendFile(
+      process.env.AGY_PEER_OPERATIONS,
+      JSON.stringify({
+        method,
+        sessionId,
+        content,
+        tools: tools.map(({ name }) => name),
+      }) + "\n",
+    );
+    if (content.endsWith("lost-response")) process.kill(process.pid, "SIGKILL");
+  }
   let reply = "秘书已核对内容";
   if (content.includes("AGY_BROWSER_TOOL_ERROR")) {
     const toolCallId = "fixture-command";

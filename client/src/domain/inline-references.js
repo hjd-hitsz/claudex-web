@@ -1,3 +1,4 @@
+import { formatReferenceInstructions } from "../../../shared/conversation-reference-context.mjs";
 import { referencePrompt } from "./prompt-text.js";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
@@ -103,17 +104,10 @@ export function threadReferenceInstructions(
   references,
   guidance = referencePrompt("readThread"),
 ) {
-  const threads = [
-    ...new Map(
-      references
-        .filter((ref) => ref.kind === "thread")
-        .map((ref) => [
-          ref.threadId,
-          { threadId: ref.threadId, name: ref.name },
-        ]),
-    ).values(),
-  ];
-  return "引用会话读取要求：\n" + JSON.stringify(threads) + "\n" + guidance;
+  return formatReferenceInstructions(
+    references.filter(({ kind }) => kind === "thread"),
+    guidance,
+  );
 }
 
 export function isThreadReferenceInstruction(text, references) {

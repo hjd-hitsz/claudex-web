@@ -6,6 +6,14 @@ import { codexConversationMcpName } from "./conversation-tools.mjs";
 
 const endpoint = JSON.parse(process.env.CLAUDEX_CONVERSATION_ENDPOINT);
 
+const referenceOnly = process.argv[2] === "read";
+const serverName = referenceOnly
+  ? "claudex_references"
+  : codexConversationMcpName;
+const tools = conversationTools.filter(
+  ({ name }) => (name === "read_thread") === referenceOnly,
+);
+
 function reply(id, payload) {
   process.stdout.write(
     JSON.stringify({ jsonrpc: "2.0", id, ...payload }) + "\n",
@@ -13,7 +21,7 @@ function reply(id, payload) {
 }
 
 async function invoke({ name, arguments: args, _meta: metadata }) {
-  if (!conversationTools.some((tool) => tool.name === name))
+  if (!tools.some((tool) => tool.name === name))
     throw new Error("未知会话工具。");
   // Codex app-server sets _meta.threadId independently from the model arguments.
   if (typeof metadata?.threadId !== "string" || !metadata.threadId)
@@ -35,10 +43,10 @@ async function handle({ id, method, params = {} }) {
         result: {
           protocolVersion: params.protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: codexConversationMcpName, version: "1" },
-          instructions: conversationCollaborationInstructions(
-            codexConversationMcpName,
-          ),
+          serverInfo: { name: serverName, version: "1" },
+          ...(!referenceOnly && {
+            instructions: conversationCollaborationInstructions(serverName),
+          }),
         },
       });
       return;
@@ -46,7 +54,7 @@ async function handle({ id, method, params = {} }) {
       reply(id, { result: {} });
       return;
     case "tools/list":
-      reply(id, { result: { tools: conversationTools } });
+      reply(id, { result: { tools } });
       return;
     case "tools/call":
       try {

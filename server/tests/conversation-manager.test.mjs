@@ -7,6 +7,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConversationManager } from "../src/conversation-manager/manager.mjs";
+import {
+  decodeAddress,
+  externalId,
+} from "../src/conversation-manager/address.mjs";
 import { callConversationGateway } from "../src/conversation-manager/gateway-client.mjs";
 import { conversationCollaborationInstructions } from "../src/conversation-manager/instructions.mjs";
 import {
@@ -75,8 +79,13 @@ function bind(manager, runtime, backend = adapter(), membership) {
 
 async function target(service, caller = "a", title = "Review") {
   const result = await service.list(caller, { scope: "global", title });
-  assert.equal(result.threads.length, 1);
-  return result.threads[0].threadId;
+  const matches = result.threads.filter(
+    ({ threadId }) =>
+      decodeAddress(threadId).runtimeId ===
+      service.conversationToolEndpoint.runtimeId,
+  );
+  assert.equal(matches.length, 1);
+  return matches[0].threadId;
 }
 
 async function eventually(check) {
@@ -163,7 +172,8 @@ test("会话发现根据调用方工作区、项目归属和后端实例过滤",
     workspace.threads.map(({ title, cwd, status }) => [title, cwd, status]),
     [
       ["Review", directory, "waitingForInput"],
-      ["Other", "/worktrees/other", "unknown"],
+      ["Source", directory, "running"],
+      ["Review", directory, "waitingForInput"],
     ],
   );
   assert.deepEqual(await codex.list("a", { cwd: "/outside" }), workspace);
@@ -175,17 +185,18 @@ test("会话发现根据调用方工作区、项目归属和后端实例过滤",
     (await codex.list("a", { scope: "global", cwd: "/outside" })).threads.map(
       ({ title }) => title,
     ),
-    ["Outside"],
+    ["Outside", "Outside"],
   );
   const foreign = await target(claude);
-  await assert.rejects(
-    codex.chat("a", {
-      action: "send",
-      threadId: foreign,
-      requestId: "foreign",
-      body: "不能跨实例",
-    }),
-    /同一后端/,
+  const sent = await codex.chat("a", {
+    action: "send",
+    threadId: foreign,
+    requestId: "foreign",
+    body: "跨实例发送",
+  });
+  await eventually(
+    async () =>
+      (await claude.status("b", sent.messageId)).status === "delivered",
   );
   await assert.rejects(codex.list("a", { sender: "b" }), /参数/);
   const changed = bind(manager, profile("codex", "another-home"));
@@ -222,7 +233,7 @@ test("原生会话与请求标识相同时，仍按收发地址隔离各后端",
       requestId: "shared-request",
       body: "相同的正文",
     });
-  await assert.rejects(send(codex, claudeTarget), /同一后端/);
+
   const first = await send(codex, codexTarget);
   const second = await send(claude, claudeTarget);
   assert.notEqual(first.messageId, second.messageId);
@@ -238,6 +249,29 @@ test("原生会话与请求标识相同时，仍按收发地址隔离各后端",
     }),
     /无法回复/,
   );
+  const cross = await codex.chat("a", {
+    action: "send",
+    threadId: claudeTarget,
+    requestId: "cross",
+    body: "跨后端请求",
+    expectReply: true,
+  });
+  await assert.rejects(codex.status("b", cross.messageId), /无法访问/);
+  await codex.chat("a", { action: "stop_waiting", messageId: cross.messageId });
+  const reply = await claude.chat("b", {
+    action: "reply",
+    replyTo: cross.messageId,
+    requestId: "late",
+    body: "迟到回复",
+  });
+  await eventually(
+    async () =>
+      (await codex.status("a", reply.messageId)).status === "delivered",
+  );
+  assert.equal(
+    (await codex.status("a", cross.messageId)).replies[0].messageId,
+    reply.messageId,
+  );
   const inbox = (service) => service.chat("b", { action: "inbox" });
   assert.deepEqual(
     (await inbox(codex)).messages.map(({ messageId }) => messageId),
@@ -245,10 +279,12 @@ test("原生会话与请求标识相同时，仍按收发地址隔离各后端",
   );
   assert.deepEqual(
     (await inbox(claude)).messages.map(({ messageId }) => messageId),
-    [second.messageId],
+    [cross.messageId, second.messageId],
   );
-  await eventually(() => deliveries.length === 2);
-  for (const { type, from, to } of deliveries) {
+  await eventually(() => deliveries.length === 4);
+  for (const { type, from, to } of deliveries.filter(({ id }) =>
+    [first.messageId, second.messageId].includes(id),
+  )) {
     const service = type === "codex" ? codex : claude;
     assert.equal(from.runtimeId, service.conversationToolEndpoint.runtimeId);
     assert.equal(to.runtimeId, service.conversationToolEndpoint.runtimeId);
@@ -772,7 +808,7 @@ test("两个原生 MCP 服务器收到各自名称及相同的协作流程", () 
   );
   assert.match(
     destination,
-    /use thread_chat to ask it a question\. Set action to "send" and fill in the target threadId returned by list_active_threads/,
+    /use thread_chat to ask it a question\. Set action to "send" and use the canonical threadId returned by list_active_threads/,
   );
   assert.match(
     delivery,
@@ -838,5 +874,51 @@ test("提问和回复保留来源与正文，旧版投递可按完整原文核�
       "Message body:",
       body,
     ].join("\n"),
+  );
+});
+
+test("暂离线运行时保留待投递，替换后旧地址终态，归档目标可诊断", async (t) => {
+  const context = await fixture(t);
+  const manager = context.create();
+  await manager.start();
+  const codex = bind(manager, profile("codex"));
+  const claude = profile("claude");
+  const offline = manager.bindBackend(claude, () => null);
+  const address = externalId({
+    runtimeId: offline.conversationToolEndpoint.runtimeId,
+    threadId: "a",
+  });
+  const send = (threadId, requestId) =>
+    codex.chat("a", { action: "send", threadId, requestId, body: "wake" });
+  const queued = await send(address, "queued");
+  assert.equal(queued.status, "accepted");
+  assert.match(
+    (await codex.status("a", queued.messageId)).receipt.reason,
+    /暂时离线/,
+  );
+  const replacement = bind(
+    manager,
+    profile("claude", "replacement"),
+    adapter({
+      readThread: async (threadId) => ({ threadId, archived: true }),
+      deliver: () => assert.fail("旧运行时与已归档目标不可收到投递"),
+    }),
+  );
+  await eventually(
+    async () => (await codex.status("a", queued.messageId)).status === "failed",
+  );
+  assert.match(
+    (await codex.status("a", queued.messageId)).receipt.reason,
+    /运行时已移除/,
+  );
+  assert.equal(
+    (await replacement.chat("a", { action: "inbox" })).messages.length,
+    0,
+  );
+  const rejected = await send("backend:claude:a", "archived");
+  assert.equal(rejected.status, "failed");
+  assert.match(
+    (await codex.status("a", rejected.messageId)).receipt.reason,
+    /已归档/,
   );
 });

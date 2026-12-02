@@ -82,6 +82,10 @@ export function createClaudeSessions({
       turns: undefined,
       active: undefined,
       status: { type: runtime.running.has(s.id) ? "active" : "idle" },
+      canAcceptDirectInput:
+        !s.archived &&
+        !s.agentId &&
+        (!s.initialized || Boolean(s.nativeProcess)),
       path: s.archived ? "/archived_sessions/" : "",
       preview: s.name || "新对话",
     };
@@ -128,6 +132,7 @@ export function createClaudeSessions({
             ? projectClaudeConversationItem(item, {
                 id: peer.sourceMessageId ?? item.id,
                 threadId: peer.from.threadId,
+                runtimeId: peer.from.runtimeId,
               })
             : { ...item };
         }),

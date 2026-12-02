@@ -2,6 +2,7 @@ import {
   formatConversationMessage,
   matchesConversationMessage,
 } from "../../conversation-manager/message.mjs";
+import { projectCodexDeliveryHistory } from "./delivery-projection.mjs";
 import { codexConversationMcpName } from "./conversation-tools.mjs";
 import { CodexRpcError } from "./upstream.mjs";
 
@@ -371,11 +372,20 @@ export function createCodexConversationManager({
 
   return {
     observeThreads,
+    readHistory: async (params) =>
+      projectCodexDeliveryHistory(
+        "thread/turns/list",
+        await transport.call("thread/turns/list", params, {
+          trackThread: false,
+        }),
+      ),
     async readThread(threadId) {
       const thread = await read(threadId);
       return thread
         ? {
             ...conversationIdentity(thread),
+            archived: archived(thread),
+            canAcceptDirectInput: discoverable(thread),
             ...(!discoverable(thread) && { discoverable: false }),
           }
         : null;

@@ -153,3 +153,73 @@ test("delegation results remain distinct from peer messages", () => {
   assert.equal(item.type, "delegationResult");
   assert.equal(item.preview, "委派已完成");
 });
+
+test("版本信封在 Claude 实时与历史映射中保留 Codex 发送方地址", async () => {
+  const { mapNotification, mapResult } =
+    await import("../src/backends/identity-mapping.mjs");
+  const { externalId } =
+    await import("../src/conversation-manager/address.mjs");
+  const from = { ...envelope.from, runtimeId: "a".repeat(32) };
+  const to = { threadId: "claude-receiver", runtimeId: "b".repeat(32) };
+  const text = formatConversationMessage(
+    { ...envelope, from, to },
+    claudeConversationServerName,
+  );
+  const [item] = convertMessage(
+    {
+      type: "user",
+      uuid: envelope.id,
+      origin: { kind: "peer", from: from.threadId },
+      message: { content: [{ type: "text", text }] },
+    },
+    "turn",
+  );
+  const packet = mapNotification(
+    { method: "item/completed", params: { threadId: to.threadId, item } },
+    "claude",
+  );
+  const result = mapResult(
+    { data: [{ id: "turn", items: [item] }] },
+    "claude",
+    "thread/turns/list",
+  );
+  for (const peer of [packet.params.item, result.data[0].items[0]]) {
+    assert.equal(peer.from.threadId, from.threadId);
+    assert.equal(peer.from.conversationId, externalId(from));
+    assert.equal(peer.recipientConversationId, externalId(to));
+  }
+});
+
+test("旧信封按收件地址与回执恢复真实 UUID，普通文本保持原样", async () => {
+  const { projectMessageSources } =
+    await import("../src/conversation-manager/message-provenance.mjs");
+  const { externalId } =
+    await import("../src/conversation-manager/address.mjs");
+  const to = { threadId: "receiver", runtimeId: "b".repeat(32) };
+  const from = { ...envelope.from, runtimeId: "a".repeat(32) };
+  const record = { ...envelope, from, to, replyTo };
+  const raw = nativeOutput(
+    codexText({ ...envelope, id: envelope.id.slice(0, 8) }),
+  );
+  const store = {
+    get: () => null,
+    delivery: (recipient, turn, item) =>
+      recipient.runtimeId === to.runtimeId &&
+      turn === raw.turnId &&
+      item === raw.id
+        ? record
+        : null,
+  };
+  const projected = projectMessageSources(raw, to, store);
+  assert.equal(projected.messageId, envelope.id);
+  assert.equal(projected.from.conversationId, externalId(from));
+  assert.equal(projected.replyTo, replyTo);
+  const unrelated = { ...to, runtimeId: "c".repeat(32) };
+  assert.deepEqual(projectMessageSources(raw, unrelated, store), raw);
+  const user = {
+    id: "user",
+    type: "userMessage",
+    content: [{ type: "text", text: raw.output }],
+  };
+  assert.deepEqual(projectMessageSources(user, to, store), user);
+});

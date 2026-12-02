@@ -152,11 +152,22 @@ export function claudeConversationAdapter({
     async readThread(id) {
       assertReady();
       const session = (await storage.read()).sessions[id];
-      if (!managed(session)) return null;
+      if (!session || session.deleted) return null;
       const delegationTurnId =
         runtime.queries.get(id)?.secretaryRole &&
         runtime.running.get(id)?.turn?.id;
-      return { ...descriptor(session), delegationTurnId };
+      return {
+        ...descriptor(session),
+        delegationTurnId,
+        archived: Boolean(session.archived),
+        canAcceptDirectInput: Boolean(managed(session)),
+        ...(session.initialized &&
+          !session.nativeProcess && {
+            deliveryReason:
+              "Claude 会话尚未由 Claudex 执行，请先在 Claudex 中显式续聊一轮",
+          }),
+        discoverable: Boolean(managed(session)),
+      };
     },
     async deliver(envelope) {
       assertReady();

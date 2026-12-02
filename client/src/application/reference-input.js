@@ -1,12 +1,6 @@
-import {
-  textReferences,
-  threadReferenceInstructions,
-} from "../domain/inline-references.js";
-import { resourceTarget } from "../../../shared/backend-identity.mjs";
-import { readThreadHistory } from "../domain/thread-history.js";
-import { threadReferenceInput } from "../domain/composer-references.js";
-
-export async function referenceInputs(text, backendId, rpc) {
+import { archivedReferenceReason } from "../../../shared/conversation-reference-context.mjs";
+import { textReferences } from "../domain/inline-references.js";
+export async function referenceInputs(text, backendId) {
   const references = textReferences(text);
   const inputs = [];
   const seen = new Set();
@@ -28,34 +22,28 @@ export async function referenceInputs(text, backendId, rpc) {
       }
     }
     if (reference.kind === "thread") {
-      const target = resourceTarget(reference.threadId);
-      if (target.backendId !== backendId)
-        throw new Error("请选择同一后端的会话引用。");
-      if (backendId === "codex")
-        inputs.push({
-          type: "mention",
-          name: reference.name,
-          path: reference.path,
-        });
-      else {
-        const messages = await readThreadHistory(rpc, reference.threadId);
-        inputs.push(
-          threadReferenceInput(
-            { id: reference.threadId, name: reference.name },
-            messages,
-          ),
-        );
-      }
+      inputs.push({
+        type: "mention",
+        name: reference.name,
+        path: reference.path,
+      });
     }
   }
-  if (backendId === "codex" && references.some((ref) => ref.kind === "thread"))
-    inputs.push({
-      type: "text",
-      text: threadReferenceInstructions(references),
-      text_elements: [],
-    });
   return {
     text: nativeSkills.length ? `/${nativeSkills[0]} ${text}` : text,
     inputs,
   };
+}
+
+export async function checkEditReferenceTargets(inputs, rpc) {
+  for (const { type, path, name } of inputs) {
+    if (type !== "mention" || !path?.startsWith("thread://")) continue;
+    const { archived } = await rpc("lan/conversations/resolve", {
+      address: path.slice(9),
+    });
+    if (archived)
+      throw new Error(
+        `会话引用「${name}」读取失败：${archivedReferenceReason}`,
+      );
+  }
 }

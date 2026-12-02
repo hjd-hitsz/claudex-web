@@ -1,5 +1,6 @@
 import { readPromptSections, renderPrompt } from "../../prompts.mjs";
 import { resourceTarget } from "../../../../shared/backend-identity.mjs";
+import { createAgyConversationDelivery } from "./conversation-delivery.mjs";
 import { createAgyQuota } from "./quota.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
@@ -17,11 +18,8 @@ import { delegationBackgroundMethods } from "../delegation/background-tasks.mjs"
 import { agyPluginMethods } from "./tmp_function/plugin-status.mjs";
 import { createAcpSessions } from "./acp-session.mjs";
 import { countAgyCompactions } from "./context-usage.mjs";
-import { createDelegations } from "./delegations.mjs";
-import {
-  currentResultNotice,
-  executing,
-} from "../delegation/delegation-store.mjs";
+import { assertDelegatesIdle, createDelegations } from "./delegations.mjs";
+import { currentResultNotice } from "../delegation/delegation-store.mjs";
 import {
   agyHistoryMethods,
   isDelegationThread,
@@ -38,21 +36,13 @@ import { assertConversationOperation } from "../../bridge/conversation-policy.mj
 
 const workflow = readPromptSections("delegation/workflow.md");
 
-function assertDelegatesIdle(data, threadId) {
-  if (
-    Object.values(data.tasks).some(
-      ({ parentId, status }) => parentId === threadId && executing.has(status),
-    )
-  )
-    throw new Error("请先等待或停止此对话的委派任务");
-}
-
 export function createAgyAdapter({
   backend: initialBackend,
   config,
   version,
   socket,
   emit,
+  conversationEndpoint,
 }) {
   let backend = initialBackend;
   let ready = false;
@@ -67,6 +57,7 @@ export function createAgyAdapter({
     version,
     emit,
     sessions: () => sessions,
+    conversationEndpoint,
   });
   const sessions = createAcpSessions({
     store,
@@ -438,6 +429,11 @@ export function createAgyAdapter({
   return {
     request,
     execution,
+    conversationManager: createAgyConversationDelivery({
+      store,
+      sessions,
+      files,
+    }),
     async connect() {
       try {
         await sessions.connect(backend.executable);

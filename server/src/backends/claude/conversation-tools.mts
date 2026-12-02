@@ -126,7 +126,7 @@ export async function confirmClaudeDelegationTool(query: Query) {
 
 export function conversationToolGuard(): HookCallbackMatcher {
   return {
-    matcher: `^mcp__${claudeConversationServerName}__(list_active_threads|thread_chat|${delegationToolName}|${delegationStepToolName})$`,
+    matcher: `^mcp__${claudeConversationServerName}__(list_active_threads|thread_chat|read_thread|${delegationToolName}|${delegationStepToolName})$`,
     onFailure: "block",
     hooks: [
       async (input) => {

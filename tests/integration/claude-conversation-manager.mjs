@@ -152,6 +152,7 @@ function discover(body) {
     "status",
     "inbox",
     "stop_waiting",
+    "stop_tracking",
   ]);
   assert.equal(chat.input_schema.properties.expectReply.type, "boolean");
   assert.equal(chat.input_schema.properties.body.maxLength, 65536);

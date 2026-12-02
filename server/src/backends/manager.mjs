@@ -1,10 +1,14 @@
+import { applyReferenceInput } from "../conversation-manager/reference-input.mjs";
 import { createBackendRequests } from "./manager-requests.mjs";
 import { resolveNativeSecretaryRole } from "./delegation/settings.mjs";
 import { createDelegationModes } from "./delegation/source-modes.mjs";
 import { delegationModeRequests } from "./delegation/mode-requests.mjs";
 import { createNativeDelegation } from "./delegation/native.mjs";
 import { createDelegationRequests } from "./delegation/routing.mjs";
-import { listBackendThreads } from "../conversation-manager/catalog.mjs";
+import {
+  conversationCatalogRequests,
+  listBackendThreads,
+} from "../conversation-manager/catalog.mjs";
 import { createBackgroundService } from "./codex/background-service.mjs";
 import { bindConversationTools } from "../conversation-manager/backend-binding.mjs";
 import { createThreadFolders } from "../thread-folders.mjs";
@@ -29,16 +33,11 @@ import { isSubagentSettings } from "../../../shared/subagent-settings.mjs";
 import { validateSubagentSettings } from "./subagent-settings.mjs";
 import { createCodexAdapter } from "./codex/adapter.mjs";
 import { createClaudeWorkerAdapter } from "./claude/worker-client.mjs";
-import {
-  mapNotification,
-  mapResult,
-  mapState,
-  nativeParams,
-} from "./identity-mapping.mjs";
+import { mapState, nativeParams } from "./identity-mapping.mjs";
 import { createAgyWorkerAdapter } from "./agy/worker-client.mjs";
 import { agyStateDirectory, isAgyPreference } from "./agy/configuration.mjs";
 import { readAgyRole, saveAgyRole } from "./agy/role-settings.mjs";
-import { createDelegatedThreadIndex } from "./delegation/delegated-threads.mjs";
+import { createBackendProjection } from "./manager-projection.mjs";
 const adapterFactories = {
   agy: createAgyWorkerAdapter,
   codex: createCodexAdapter,
@@ -56,7 +55,6 @@ export function createBackendManager({
   const tokenUsage = createTokenUsageStore(config.configDir);
   const workspace = createWorkspace({ broadcast, configDir: config.configDir });
   const configuration = createBackendConfiguration(config);
-  const hideDelegatedThreads = createDelegatedThreadIndex(config.configDir);
   const background = createBackgroundService(config);
   const providers = createProviders(configuration);
   const instances = new Map();
@@ -84,6 +82,13 @@ export function createBackendManager({
     changed: emitState,
     backendEntry: (id) => instances.get(id),
     modes: delegationModes,
+  });
+  const { projectResult, projectNotification } = createBackendProjection({
+    config,
+    tokenUsage,
+    folders,
+    modeRequests,
+    conversations,
   });
   const { proxy, call } = createBackendRequests({
     send,
@@ -170,17 +175,14 @@ export function createBackendManager({
   async function install(backend) {
     const entry = { backend, adapter: null, error: null, proxies: new Map() };
     instances.set(backend.id, entry);
-    const deps =
-      backend.id === "agy"
-        ? {}
-        : bindConversationTools(
-            conversations,
-            entry,
-            folders,
-            () => !closed,
-            (name, actor, args) =>
-              delegation.invoke(backend, name, actor, args),
-          );
+    const deps = bindConversationTools(
+      conversations,
+      entry,
+      folders,
+      () => !closed,
+      (name, actor, args) => delegation.invoke(backend, name, actor, args),
+      (params) => call(entry, "thread/turns/list", params),
+    );
     if (!backend.enabled) return;
     try {
       const factory = factories[backend.type] || adapterFactories[backend.type];
@@ -220,9 +222,7 @@ export function createBackendManager({
             usageReconciliation.start(entry);
             return emitState();
           }
-          const notification = mapNotification(message, backend.id);
-          tokenUsage.observe(notification);
-          broadcast(notification);
+          broadcast(projectNotification(message, backend));
         },
       });
       await entry.adapter.connect();
@@ -246,37 +246,6 @@ export function createBackendManager({
     if (!entry?.adapter)
       throw new Error(entry?.error || "后端未启用，请在设置中检查配置。");
     return entry;
-  }
-  async function projectResult(
-    entry,
-    result,
-    method,
-    usageRevision,
-    forkUsage,
-    selectedMode,
-  ) {
-    const projected = await tokenUsage.result(
-      folders.result(
-        mapResult(
-          await modeRequests.project(
-            entry.backend,
-            method,
-            result,
-            selectedMode,
-          ),
-          entry.backend.id,
-          method,
-        ),
-        method,
-      ),
-      method,
-      usageRevision,
-      forkUsage,
-      entry.adapter.readTokenUsage,
-    );
-    return method === "thread/list" && entry.backend.id !== "agy"
-      ? hideDelegatedThreads(projected)
-      : projected;
   }
   async function saveBackend(params, prepare) {
     validateBackend(params, config);
@@ -413,6 +382,16 @@ export function createBackendManager({
       return reply(
         await listBackendThreads(params, { instances, instance, call }),
       );
+    const directory =
+      conversations &&
+      conversationCatalogRequests(
+        conversations,
+        instances,
+        call,
+        method,
+        params,
+      );
+    if (directory) return reply(await directory);
     const operation = delegationRequest(method, params, target);
     if (operation) return reply(await operation);
     const entry = instance(target.backendId);
@@ -432,8 +411,15 @@ export function createBackendManager({
     const { forwarded, selectedMode } = await modeRequests.forward(
       entry.backend,
       method,
-      native,
+      await applyReferenceInput(
+        conversations,
+        entry.backend.id,
+        method,
+        native,
+      ),
     );
+    if (instances.get(entry.backend.id) !== entry || entry.changing)
+      throw new Error("收件会话运行时已变更，请重试");
     recipient.methods.set(message.id, {
       method,
       threadId: params.threadId,

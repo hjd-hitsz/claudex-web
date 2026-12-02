@@ -1,97 +1,80 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { WebSocketServer } from "ws";
 import { referenceToolParams } from "../../server/src/backends/codex/reference-tools.mjs";
+import { codexConversationToolParams } from "../../server/src/backends/codex/conversation-tools.mjs";
+import { createConversationManager } from "../../server/src/conversation-manager/manager.mjs";
 
-const directory = await mkdtemp(join(tmpdir(), "claudex-reference-native-"));
-const home = join(directory, "home");
+const root = await mkdtemp(join(tmpdir(), "claudex-reference-native-"));
+const home = join(root, "home");
 await mkdir(home);
 await writeFile(join(home, "config.toml"), 'model = "gpt-5.4"\n');
-const source = new WebSocketServer({ port: 0, host: "127.0.0.1" });
-await new Promise((resolve) => source.once("listening", resolve));
-const queries = [];
-let fixtureHistory = false;
-source.on("connection", (socket) =>
-  socket.on("message", async (raw) => {
-    const request = JSON.parse(raw);
-    if (request.id === undefined) return;
-    queries.push(request);
-    try {
-      let result;
-      if (request.method === "initialize") {
-        assert.equal(typeof request.params.clientInfo.version, "string");
-        result = {};
-      } else if (fixtureHistory && request.method === "thread/read")
-        result = {
-          thread: { id: "fixture-reference", name: "隔离引用", cwd: directory },
-        };
-      else if (fixtureHistory && request.method === "thread/turns/list")
-        result = {
-          data: [
-            {
-              id: "saved-turn",
-              status: "completed",
-              items: [
-                {
-                  type: "userMessage",
-                  content: [{ type: "text", text: "测试问题" }],
-                },
-                { type: "agentMessage", text: "测试回答" },
-              ],
-            },
-          ],
-          nextCursor: null,
-        };
-      else result = await call(request.method, request.params);
-      socket.send(JSON.stringify({ id: request.id, result }));
-    } catch (error) {
-      socket.send(
-        JSON.stringify({
-          id: request.id,
-          error: { code: -32000, message: error.message },
-        }),
-      );
-    }
-  }),
+const manager = createConversationManager({ configDir: root });
+await manager.start();
+const reads = [];
+const sourceId = "fixture-history";
+const fixtureThread = (threadId) => ({
+  threadId,
+  title: "隔离引用",
+  cwd: root,
+});
+const source = {
+  readThread: async (id) => (id === sourceId ? fixtureThread(id) : null),
+  readHistory: async (params) => {
+    reads.push(params);
+    return {
+      data: [
+        {
+          id: "saved-turn",
+          items: [{ type: "agentMessage", text: "测试回答" }],
+        },
+      ],
+      nextCursor: null,
+    };
+  },
+};
+manager.bindBackend(
+  { id: "claude", type: "claude", dataDir: root },
+  () => source,
 );
-const executable = process.env.CODEX_EXECUTABLE || "codex";
-const version = execFileSync(executable, ["--version"], {
-  encoding: "utf8",
-}).trim();
-const child = spawn(executable, ["app-server", "--listen", "stdio://"], {
-  env: { ...process.env, CODEX_HOME: home },
-  stdio: ["pipe", "pipe", "pipe"],
+const caller = { readThread: async (id) => fixtureThread(id) };
+const { conversationToolEndpoint: endpoint } = manager.bindBackend(
+  { id: "codex", type: "codex", dataDir: home },
+  () => caller,
+);
+const cli = process.env.CODEX_EXECUTABLE || "codex";
+const child = spawn(cli, ["app-server", "--listen", "stdio://"], {
+  env: { PATH: process.env.PATH, HOME: root, CODEX_HOME: home },
+  stdio: ["pipe", "pipe", "inherit"],
 });
-let stderr = "";
-child.stderr.on("data", (chunk) => {
-  stderr += chunk;
-});
-const pending = new Map();
-let sequence = 1;
+const exit = once(child, "exit");
 const lines = createInterface({ input: child.stdout });
+const pending = new Map();
+let seq = 0;
 lines.on("line", (line) => {
-  const message = JSON.parse(line);
-  const request = pending.get(message.id);
+  const packet = JSON.parse(line);
+  const request = pending.get(packet.id);
   if (!request) return;
-  pending.delete(message.id);
-  clearTimeout(request.timer);
-  if (message.error) request.reject(new Error(message.error.message));
-  else request.resolve(message.result);
+  pending.delete(packet.id);
+  if (packet.error) request.reject(new Error(packet.error.message));
+  else request.resolve(packet.result);
 });
 function call(method, params) {
-  const id = sequence++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(id);
-      reject(new Error(method + " 超时\\n" + stderr));
-    }, 20000);
-    pending.set(id, { resolve, reject, timer });
-    child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+  const id = ++seq;
+  const request = Promise.withResolvers();
+  const timeout = setTimeout(
+    () => request.reject(new Error(method + " 超时")),
+    20000,
+  );
+  pending.set(id, request);
+  child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
+  return request.promise.finally(() => {
+    clearTimeout(timeout);
+    pending.delete(id);
   });
 }
 try {
@@ -102,67 +85,49 @@ try {
   child.stdin.write(JSON.stringify({ method: "initialized" }) + "\n");
   const { thread } = await call(
     "thread/start",
-    referenceToolParams(
+    codexConversationToolParams(
       "thread/start",
-      {
-        cwd: directory,
-        ephemeral: false,
-        approvalPolicy: "never",
-        sandbox: "danger-full-access",
-      },
-      { upstreamUrl: `ws://127.0.0.1:${source.address().port}` },
+      referenceToolParams(
+        "thread/start",
+        {
+          cwd: root,
+          ephemeral: false,
+          approvalPolicy: "never",
+          sandbox: "read-only",
+        },
+        endpoint,
+      ),
+      endpoint,
     ),
   );
-  let registered = false;
-  for (let index = 0; index < 60; index++) {
-    const status = await call("mcpServerStatus/list", { threadId: thread.id });
-    registered = status.data.some(
-      (server) =>
-        server.name === "claudex_references" && server.tools?.read_thread,
-    );
-    if (registered) break;
-    await delay(200);
-  }
-  assert(registered, "真实 CLI 必须注册 read_thread");
+  const status = await call("mcpServerStatus/list", { threadId: thread.id });
+  const registered = status.data.filter(({ tools }) => tools?.read_thread);
+  assert.deepEqual(
+    registered.map(({ name }) => name),
+    ["claudex_references"],
+  );
   const result = await call("mcpServer/tool/call", {
     threadId: thread.id,
     server: "claudex_references",
     tool: "read_thread",
-    arguments: { threadId: thread.id, turnLimit: 10 },
+    arguments: { threadId: "backend:claude:" + sourceId },
   });
-  await writeFile(join(directory, "result.json"), JSON.stringify(result));
-  assert.equal(result.isError, true);
-  assert.match(result.content[0].text, /thread\/turns\/list.*unavailable/);
-  fixtureHistory = true;
-  const populated = await call("mcpServer/tool/call", {
-    threadId: thread.id,
-    server: "claudex_references",
-    tool: "read_thread",
-    arguments: { threadId: "fixture-reference", turnLimit: 10 },
-  });
-  assert.match(JSON.stringify(populated), /测试回答/);
-  assert(
-    queries.some(
-      (request) =>
-        request.method === "thread/turns/list" &&
-        request.params.threadId === "fixture-reference",
-    ),
-  );
+  assert.equal(Boolean(result.isError), false, JSON.stringify(result));
+  const history = JSON.parse(result.content[0].text);
+  assert.match(history.threadId, /^conversation:/);
+  assert.match(JSON.stringify(history.turns), /测试回答/);
+  assert.deepEqual(reads, [
+    { threadId: sourceId, limit: 10, sortDirection: "desc", itemsView: "full" },
+  ]);
+  console.log(execFileSync(cli, ["--version"], { encoding: "utf8" }).trim());
   console.log(
-    JSON.stringify({
-      passed: true,
-      version,
-      modelCalls: 0,
-      validation:
-        "真实 CLI 的 MCP 注册与调用、原生未持久化会话错误透传；非空历史采用隔离模拟数据",
-    }),
+    "PASS 真实 Codex 唯一发布 claudex_references.read_thread，经认证网关按旧 backend: 地址读取跨端历史。",
   );
 } finally {
-  for (const request of pending.values()) clearTimeout(request.timer);
   lines.close();
   child.stdin.end();
   child.kill("SIGTERM");
-  for (const socket of source.clients) socket.terminate();
-  await new Promise((resolve) => source.close(resolve));
-  await rm(directory, { recursive: true, force: true });
+  await exit;
+  await manager.close();
+  await rm(root, { recursive: true, force: true });
 }

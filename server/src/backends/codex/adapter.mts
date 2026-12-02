@@ -230,7 +230,7 @@ export function createCodexAdapter({
         method,
         codexConversationToolParams(
           method,
-          referenceToolParams(method, params, config),
+          referenceToolParams(method, params, conversationToolEndpoint),
           conversationToolEndpoint,
           !research && Boolean(role),
         ),

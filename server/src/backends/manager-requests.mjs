@@ -30,6 +30,7 @@ export function createBackendRequests({ send, tokenUsage, projectResult }) {
                 usageRevision,
                 forkUsage,
                 selectedMode,
+                threadId,
               ));
             send(client, { ...message, ...(message.result && { result }) });
           } catch (error) {
@@ -74,6 +75,9 @@ export function createBackendRequests({ send, tokenUsage, projectResult }) {
                   message.result,
                   method,
                   usageRevision,
+                  undefined,
+                  undefined,
+                  params.threadId,
                 ),
               );
           } catch (error) {

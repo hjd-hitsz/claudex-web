@@ -6,18 +6,14 @@ import {
 import { pathIcon } from "../../ui/path-icon.jsx";
 import { referenceMarkdown } from "../../domain/inline-references.js";
 import React, { useState, useEffect, useRef } from "react";
-import { referenceThreads } from "../../domain/composer-references.js";
-
 import {
-  Folder,
-  Sparkles,
-  SquarePen,
-  ChevronRight,
-  LoaderCircle,
-} from "lucide-react";
-import * as store from "../../store.js";
-import { backendReady, currentBackendId } from "../../domain/backends.js";
+  referenceSuggestions,
+  useReferenceThreads,
+} from "./use-reference-threads.js";
 
+import { Folder, Sparkles, ChevronRight, LoaderCircle } from "lucide-react";
+import * as store from "../../store.js";
+import { backendReady } from "../../domain/backends.js";
 import {
   nativeComposerCommands,
   commandAvailable,
@@ -158,6 +154,12 @@ export function useComposerShortcuts(area, submitAfterCodeLookup) {
     icon: Sparkles,
     skill,
   }));
+  const threads = useReferenceThreads(
+    ready,
+    trigger?.kind === "@" && !pathQuery,
+    trigger?.query,
+    setError,
+  );
   const items =
     trigger?.kind === "/"
       ? [
@@ -200,19 +202,7 @@ export function useComposerShortcuts(area, submitAfterCodeLookup) {
               file,
             })),
             ...matchingSkills,
-            ...referenceThreads(
-              pathQuery ? [] : s.threads,
-              currentBackendId(s),
-              s.current?.id,
-              q,
-            ).map((thread) => ({
-              id: "thread:" + thread.id,
-              kind: "thread",
-              label: thread.name || thread.title || thread.preview || thread.id,
-              description: "引用已保存的会话正文",
-              icon: SquarePen,
-              thread,
-            })),
+            ...referenceSuggestions(threads, s.current?.id, q, s.backends),
           ]
         : [];
   const selected = Math.min(index, Math.max(0, items.length - 1));
@@ -313,8 +303,8 @@ export function useComposerShortcuts(area, submitAfterCodeLookup) {
       reference = {
         kind: "thread",
         name: item.label,
-        path: "thread://" + item.thread.id,
-        threadId: item.thread.id,
+        path: "thread://" + item.thread.threadId,
+        threadId: item.thread.threadId,
       };
     if (item.kind === "file")
       reference = {

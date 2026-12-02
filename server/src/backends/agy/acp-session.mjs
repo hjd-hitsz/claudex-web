@@ -1,3 +1,4 @@
+import { agyConversationServerName } from "./conversation-delivery.mjs";
 import { secretaryAgent } from "./secretary-prompts.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -245,7 +246,7 @@ export function createAcpSessions({
         }),
         mcpServers: [
           {
-            name: "claudex_delegation",
+            name: agyConversationServerName,
             command: process.execPath,
             args: [mcp, socket, entry.token],
             env: [],

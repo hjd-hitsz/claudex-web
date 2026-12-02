@@ -77,9 +77,9 @@ for (const method of ["thread/start", "thread/resume", "thread/fork"]) {
       assert(
         referenceTool.args[0].endsWith("/backends/codex/reference-mcp.mjs"),
       );
-      assert.match(
-        referenceTool.env.CLAUDEX_REFERENCE_UPSTREAM,
-        /^ws:\/\/127\.0\.0\.1:\d+\/?$/,
+      assert.equal(
+        referenceTool.env.CLAUDEX_CONVERSATION_ENDPOINT,
+        conversationTool.env.CLAUDEX_CONVERSATION_ENDPOINT,
       );
       assert.equal(referenceTool.enabled, true);
       assert.equal(conversationTool.command, process.execPath);

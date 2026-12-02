@@ -1,3 +1,4 @@
+import { verifyCodexClaudePeers } from "./codex-claude-peer.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -32,6 +33,7 @@ function guidanceCopies(request) {
 }
 const modelGates = new Map([
   ["fixture-active-a", Promise.withResolvers()],
+  ["fixture-cross-codex-active", Promise.withResolvers()],
   ["fixture-active-b", Promise.withResolvers()],
   ["fixture-later-b", Promise.withResolvers()],
   ["fixture-active-reply-a", Promise.withResolvers()],
@@ -225,10 +227,10 @@ const peerInput = (item, id) =>
   item.type === "function_call_output" &&
   item.name === "thread_chat_message" &&
   item.output?.startsWith("Claudex thread_chat message " + id + "\n");
-async function tool(threadId, name, args) {
+async function tool(threadId, name, args, server = codexConversationMcpName) {
   const result = await direct.call("mcpServer/tool/call", {
     threadId,
-    server: codexConversationMcpName,
+    server,
     tool: name,
     arguments: args,
     meta: { threadId: "ignored-fixture-thread" },
@@ -678,6 +680,35 @@ try {
   console.log(
     "PASS 真实归档会话可核对完整原生历史，精确回执为 delivered，正文不匹配为 failed。",
   );
+  await verifyCodexClaudePeers({
+    manager,
+    root,
+    cwd,
+    webCall,
+    until,
+    complete,
+    modelSaw,
+    peerInput,
+    tool: (threadId, name, args) =>
+      binding.callConversationTool({ threadId }, name, args),
+    nativeSend: async (threadId, args) => {
+      const active = "fixture-cross-codex-active";
+      await webCall("turn/start", { threadId, input: input(active) });
+      try {
+        await modelSaw(active, userInput);
+        return await tool(threadId, "thread_chat", args);
+      } finally {
+        modelGates.get(active).resolve();
+      }
+    },
+    codexStatus: (threadId, messageId) =>
+      binding.callConversationTool({ threadId }, "thread_chat", {
+        action: "status",
+        messageId,
+      }),
+    readCodex: (threadId, args) =>
+      binding.callConversationTool({ threadId }, "read_thread", args),
+  });
   console.log(
     `通过，本地 Responses 夹具请求 ${modelCalls.length} 次，外部模型调用 0 次。`,
   );

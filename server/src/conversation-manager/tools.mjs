@@ -1,3 +1,4 @@
+import { readThreadTool } from "./read-thread.mjs";
 import { readPromptSections } from "../prompts.mjs";
 
 const descriptions = readPromptSections("conversation/collaboration.md");
@@ -40,6 +41,7 @@ export const delegationStepTool = {
 };
 
 export const conversationTools = [
+  readThreadTool,
   delegationStepTool,
   {
     name: delegationToolName,
@@ -130,6 +132,10 @@ export const conversationTools = [
     },
   },
 ];
+
+export const peerConversationTools = conversationTools.filter(({ name }) =>
+  ["list_active_threads", "thread_chat", "read_thread"].includes(name),
+);
 
 export function conversationArguments(name, args = {}) {
   const tool = conversationTools.find((entry) => entry.name === name);

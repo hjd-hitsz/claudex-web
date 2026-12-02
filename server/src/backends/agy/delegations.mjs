@@ -1,5 +1,9 @@
 import { readPromptSections, renderPrompt } from "../../prompts.mjs";
-import { delegationStepToolName } from "../../conversation-manager/tools.mjs";
+import { callConversationGateway } from "../../conversation-manager/gateway-client.mjs";
+import {
+  delegationStepToolName,
+  peerConversationTools,
+} from "../../conversation-manager/tools.mjs";
 import { answerAcpPermission } from "./acp-permissions.mjs";
 import {
   acceptDelegation,
@@ -25,6 +29,7 @@ export function createDelegations({
   version,
   emit,
   sessions,
+  conversationEndpoint,
 }) {
   const delivery = new Set();
   const runtime = createDelegationRuntime({
@@ -69,12 +74,21 @@ export function createDelegations({
     for (const task of Object.values(tasks))
       if (task.parentId === entry.id && !enabled.includes(task.target))
         enabled.push(task.target);
+    const peers = conversationEndpoint?.()
+      ? peerConversationTools.map(({ name }) => name)
+      : [];
     entry.mcpTools = [
+      ...peers,
       ...enabled.map((target) => "ask_" + target),
       delegationStepToolName,
       archivedToolOutput.name,
     ];
-    return [...enabled, delegationStepToolName, archivedToolOutput.name];
+    return [
+      ...enabled,
+      delegationStepToolName,
+      archivedToolOutput.name,
+      ...peers,
+    ];
   }
   async function forwardingContext(parentId, blocks) {
     const { tasks } = await store.read();
@@ -103,6 +117,16 @@ export function createDelegations({
     const activity = sessions().active.get(entry.id);
     if (!activity?.submitted || activity.entry !== entry)
       throw new Error("当前没有提交委派的 agy 轮次");
+    if (peerConversationTools.some(({ name }) => name === tool)) {
+      const endpoint = conversationEndpoint?.();
+      if (!endpoint) throw new Error("会话管理器暂时离线");
+      return callConversationGateway(endpoint, {
+        threadId: entry.id,
+        turnId: activity.turn.id,
+        name: tool,
+        args: input,
+      });
+    }
     if (tool === delegationStepToolName)
       return runtime.readStep({ id: entry.id }, input);
     if (tool === archivedToolOutput.name)
@@ -231,4 +255,13 @@ export function createDelegations({
     finishNotice,
     delivering: (id) => delivery.has(id),
   };
+}
+
+export function assertDelegatesIdle(data, threadId) {
+  if (
+    Object.values(data.tasks).some(
+      ({ parentId, status }) => parentId === threadId && executing.has(status),
+    )
+  )
+    throw new Error("请先等待或停止此对话的委派任务");
 }

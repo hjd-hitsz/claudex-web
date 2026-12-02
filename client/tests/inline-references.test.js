@@ -66,7 +66,6 @@ test("Codex 从现存节点生成原生输入，重复引用保留正文并合�
     assert.fail("Codex 复用原生引用，不预读历史"),
   );
   assert.equal(result.text, text);
-  assert.match(result.inputs.at(-1).text, /read_thread/);
   assert.deepEqual(
     result.inputs.filter((part) => part.type !== "text"),
     [
@@ -80,41 +79,19 @@ test("Codex 从现存节点生成原生输入，重复引用保留正文并合�
   );
 });
 
-test("会话按后端校验，Claude 复用分页历史且保留读取错误", async () => {
-  const text = referenceMarkdown({
-    kind: "thread",
-    name: "旧会话",
-    path: "thread://backend:claude:old",
-  });
-  await assert.rejects(referenceInputs(text, "codex", null), /同一后端/);
-  const calls = [];
-  const result = await referenceInputs(
-    text,
-    "claude",
-    async (method, params) => {
-      calls.push([method, params.cursor]);
-      return {
-        data: [
-          {
-            turnId: "t",
-            item: {
-              type: "agentMessage",
-              text: params.cursor ? "前文" : "后文",
-            },
-          },
-        ],
-        nextCursor: params.cursor ? null : "next",
-      };
-    },
-  );
-  assert.equal(calls.length, 2);
-  assert.match(result.inputs[0].text, /助手：前文\n\n助手：后文/);
-  await assert.rejects(
-    referenceInputs(text, "claude", async () => {
-      throw new Error("读取失败");
-    }),
-    /读取失败/,
-  );
+test("各后端提交会话引用时携带同一规范地址", async () => {
+  const path = "thread://conversation:" + "a".repeat(32) + ":Y2xhdWRl";
+  const text = referenceMarkdown({ kind: "thread", name: "参考会话", path });
+  for (const backendId of ["codex", "claude", "agy"]) {
+    const result = await referenceInputs(text, backendId);
+    assert.equal(result.text, text);
+    assert.deepEqual(result.inputs[0], {
+      type: "mention",
+      name: "参考会话",
+      path,
+    });
+    assert.equal(result.inputs.length, 1);
+  }
 });
 
 test("文件名以美元开头时保持文件类型，图片链接继续作为图片", () => {

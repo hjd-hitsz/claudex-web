@@ -1,3 +1,4 @@
+import { decodeAddress, externalId, sameAddress } from "./address.mjs";
 import { renderPrompt, readPromptSections } from "../prompts.mjs";
 import { contextMetrics } from "../../../shared/delegation-context.mjs";
 import { delegationPreview } from "../../../shared/delivery-summary.mjs";
@@ -16,11 +17,18 @@ const peerHeader = new RegExp(
 );
 const peerBodySeparator = "\nMessage body:\n";
 
-function peerMessagePrefix({ id, replyTo, from }) {
+function peerMessagePrefix({ id, replyTo, from, to }, legacy = false) {
   const source = JSON.stringify({
     threadId: from.threadId,
     runtimeId: from.runtimeId,
     title: from.title,
+    ...(!legacy &&
+      to && {
+        version: 1,
+        messageId: id,
+        from: externalId(from),
+        to: externalId(to),
+      }),
     ...(replyTo && { replyTo }),
   });
   return `Claudex thread_chat message ${id}\nPeer conversation: ${source}\n`;
@@ -93,7 +101,7 @@ export function conversationMessageItem(item, text, { serverName, source }) {
   } catch {
     return item;
   }
-  const { threadId, runtimeId, title, replyTo } = sender ?? {};
+  const { threadId, runtimeId, title, replyTo, version } = sender ?? {};
   if (
     typeof threadId !== "string" ||
     !threadId.trim() ||
@@ -112,6 +120,20 @@ export function conversationMessageItem(item, text, { serverName, source }) {
   if (!body.trim()) return item;
   const from = { threadId, runtimeId, title };
   const envelope = { id: header[1], from, replyTo, body };
+  if (version !== undefined) {
+    try {
+      if (
+        version !== 1 ||
+        sender.messageId !== envelope.id ||
+        !sameAddress(decodeAddress(sender.from), from) ||
+        (source?.runtimeId && source.runtimeId !== from.runtimeId)
+      )
+        return item;
+      envelope.to = decodeAddress(sender.to);
+    } catch {
+      return item;
+    }
+  }
   if (
     text !== formatConversationMessage(envelope, serverName) &&
     text !== formatLegacyConversationMessage(envelope)
@@ -121,7 +143,8 @@ export function conversationMessageItem(item, text, { serverName, source }) {
     ...item,
     type: "peerMessage",
     messageId: envelope.id,
-    from,
+    from: { ...from, ...(envelope.to && { conversationId: sender.from }) },
+    ...(envelope.to && { recipientConversationId: sender.to }),
     replyTo,
     body,
   };
@@ -132,8 +155,11 @@ export function matchesConversationMessage(text, envelope) {
   const prefix = envelope.delegation
     ? delegationResultPrefix(envelope)
     : peerMessagePrefix(envelope);
-  if (!text.startsWith(prefix)) return false;
-  const content = text.slice(prefix.length);
+  const matchingPrefix = text.startsWith(prefix)
+    ? prefix
+    : !envelope.delegation && peerMessagePrefix(envelope, true);
+  if (!matchingPrefix || !text.startsWith(matchingPrefix)) return false;
+  const content = text.slice(matchingPrefix.length);
   // Match the saved payload independently of the editable guidance above it.
   const separator = envelope.delegation ? "\n" : peerBodySeparator;
   const boundary = envelope.delegation
@@ -154,7 +180,7 @@ function formatPeerMessage(envelope, provenance, guidance) {
 
 export function formatLegacyConversationMessage(envelope) {
   return formatPeerMessage(
-    envelope,
+    { ...envelope, to: undefined },
     peer("legacyProvenance"),
     renderPrompt(peer("legacyRequest"), { id: envelope.id }),
   );

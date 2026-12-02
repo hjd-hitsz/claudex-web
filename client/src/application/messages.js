@@ -1,6 +1,9 @@
 import { selectedDelegate } from "../domain/delegation.js";
 import { readAttachment, attachmentInputs } from "./attachments.js";
-import { referenceInputs } from "./reference-input.js";
+import {
+  checkEditReferenceTargets,
+  referenceInputs,
+} from "./reference-input.js";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import { pendingPlan, planImplementationText } from "../domain/plans.js";
 import { newDraftKey } from "../infrastructure/backend-storage.js";
@@ -149,7 +152,7 @@ export function createMessages({
       )
         return false;
       const { backendId } = resourceTarget(thread.id);
-      const references = await referenceInputs(text, backendId, rpc);
+      const references = await referenceInputs(text, backendId);
       const input = [
         ...(text.trim() || annotations.length
           ? [
@@ -166,7 +169,10 @@ export function createMessages({
         ...references.inputs,
       ];
       const agy = backendId === "agy";
-      if (replace) await editing.prepare(replace);
+      if (replace) {
+        await checkEditReferenceTargets(references.inputs, rpc);
+        await editing.prepare(replace);
+      }
       const running =
         agy && replace
           ? null
