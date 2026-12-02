@@ -7,7 +7,7 @@ import { npmPackageName } from "./npm-archive.mjs";
 import { readReleaseSchedule, releaseNotesBody } from "./publish-release.mjs";
 import { checkRelease, checkVersions, prepareVersion } from "./version.mjs";
 
-const releaseInterval = 2 * 24 * 60 * 60 * 1000;
+const releaseInterval = 7 * 24 * 60 * 60 * 1000;
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const trailer = "Claudex-Auto-Release";
 const windowTrailer = "Claudex-Auto-Release-Window";

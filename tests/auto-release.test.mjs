@@ -25,21 +25,23 @@ const manualRelease = {
 };
 const incidentCheck = "2026-11-28T04:46:13Z";
 
-test("最新正式版发布满两天即开放窗口，跨月补跑沿用同一起点", () => {
+test("最新正式版发布满 7 天即开放窗口，跨月补跑沿用同一起点", () => {
   for (const [time, open] of [
     [incidentCheck, false],
     ["2026-11-29T02:45:11Z", false],
-    ["2026-11-30T02:44:11Z", false],
-    ["2026-11-30T02:45:10Z", false],
-    ["2026-11-30T02:45:11Z", true],
-    ["2026-12-01T02:45:11Z", true],
-    ["2026-12-07T02:45:11Z", true],
+    ["2026-11-30T02:45:11Z", false],
+    ["2026-12-05T02:44:11Z", false],
+    ["2026-12-05T02:45:10Z", false],
+    ["2026-12-05T02:45:10.999Z", false],
+    ["2026-12-05T02:45:11Z", true],
+    ["2026-12-06T02:45:11Z", true],
+    ["2026-12-12T02:45:11Z", true],
   ]) {
     assert.deepEqual(
       releaseWindow(manualRelease.published_at, Date.parse(time)),
       {
         start: "2026-11-28T02:45:11.000Z",
-        eligibleAt: "2026-11-30T02:45:11.000Z",
+        eligibleAt: "2026-12-05T02:45:11.000Z",
         open,
       },
       time,
@@ -49,7 +51,7 @@ test("最新正式版发布满两天即开放窗口，跨月补跑沿用同一�
 
 test("手动发布立即替换已经开放的窗口", () => {
   const now = Date.parse(incidentCheck);
-  assert.equal(releaseWindow("2026-11-25T02:45:11Z", now).open, true);
+  assert.equal(releaseWindow("2026-11-21T02:45:11Z", now).open, true);
   assert.equal(releaseWindow(manualRelease.published_at, now).open, false);
 });
 
@@ -279,16 +281,29 @@ esac
   assert.equal(coolingPlan.status, "cooldown");
   assert.equal(coolingPlan.checkedAt, "2026-11-28T04:46:13.000Z");
   assert.equal(coolingPlan.window, "2026-11-28T02:45:11.000Z");
-  assert.equal(coolingPlan.eligibleAt, "2026-11-30T02:45:11.000Z");
+  assert.equal(coolingPlan.eligibleAt, "2026-12-05T02:45:11.000Z");
+  const beforeEligible = run(manualRelease, {
+    now: "2026-12-05T02:45:10.999Z",
+  });
+  assert.equal(beforeEligible.status, 0, beforeEligible.stderr);
+  const beforePlan = JSON.parse(beforeEligible.stdout);
+  assert.equal(beforePlan.status, "cooldown");
+  assert.equal(beforePlan.window, coolingPlan.window);
+  assert.equal(beforePlan.eligibleAt, coolingPlan.eligibleAt);
+  assert.equal(git("-C", remote, "tag", "--list"), "v4.3.0");
   const eligible = run(manualRelease, {
-    now: "2026-11-30T02:45:11Z",
+    now: "2026-12-05T02:45:11Z",
     preview: true,
   });
   assert.equal(eligible.status, 0, eligible.stderr);
   assert.match(eligible.stdout, /"status":"prepare","tag":"v4.3.1"/);
+  const eligiblePlan = JSON.parse(eligible.stdout);
+  assert.equal(eligiblePlan.checkedAt, coolingPlan.eligibleAt);
+  assert.equal(eligiblePlan.window, coolingPlan.window);
+  assert.equal(eligiblePlan.eligibleAt, coolingPlan.eligibleAt);
   assert.equal(git("-C", remote, "tag", "--list"), "v4.3.0");
 
-  const retryTime = "2026-12-01T02:45:11Z";
+  const retryTime = "2026-12-06T02:45:11Z";
   const interrupted = run(manualRelease, { now: retryTime, exit: 1 });
   assert.equal(interrupted.status, 1, interrupted.stderr);
   assert.match(interrupted.stdout, /"status":"prepare","tag":"v4.3.1"/);
@@ -312,14 +327,14 @@ esac
   git("push", "origin", "HEAD:refs/heads/main");
   const autoRelease = {
     tag_name: "v4.3.1",
-    published_at: "2026-12-01T02:50:00Z",
+    published_at: "2026-12-06T02:50:00Z",
   };
-  const repeated = run(autoRelease, { now: "2026-12-01T03:16:00Z" });
+  const repeated = run(autoRelease, { now: "2026-12-06T03:16:00Z" });
   assert.equal(repeated.status, 0, repeated.stderr);
   const repeatedPlan = JSON.parse(repeated.stdout);
   assert.equal(repeatedPlan.status, "cooldown");
-  assert.equal(repeatedPlan.window, "2026-12-01T02:50:00.000Z");
-  assert.equal(repeatedPlan.eligibleAt, "2026-12-03T02:50:00.000Z");
+  assert.equal(repeatedPlan.window, "2026-12-06T02:50:00.000Z");
+  assert.equal(repeatedPlan.eligibleAt, "2026-12-13T02:50:00.000Z");
   assert.equal(repeatedPlan.lastWindow, coolingPlan.window);
   assert.equal(git("-C", remote, "tag", "--list"), "v4.3.0\nv4.3.1");
   assert.equal(
