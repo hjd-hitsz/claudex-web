@@ -5,6 +5,7 @@ import {
 import { runtimeIdentity } from "../../conversation-manager/address.mjs";
 import { delegationStepToolName } from "../../conversation-manager/tools.mjs";
 import { createStorage } from "../storage.mjs";
+import { createExchangeRuntimeStorage } from "../../exchange/runtime-storage.mjs";
 import { acceptDelegation, currentResultNotice } from "./delegation-store.mjs";
 import { noticeResult } from "./call-chain.mjs";
 import { findDelegationTask, traceId } from "./trace-ids.mjs";
@@ -23,20 +24,35 @@ export function createNativeDelegation({
   changed,
   backendEntry,
   modes,
+  recordExchange,
+  observeExchange,
+  deliverExchange,
 }) {
-  const storage = createStorage(nativeDelegationStatePath(config.configDir), {
+  const storage = (
+    config.exchangeLedgerPath
+      ? (path, data) =>
+          createExchangeRuntimeStorage(path, data, {
+            ledgerPath: config.exchangeLedgerPath,
+            format: "native_json",
+          })
+      : createStorage
+  )(nativeDelegationStatePath(config.configDir), {
     tasks: {},
     notices: {},
     receipts: {},
   });
   const store = {
     ...storage,
-    async change(change) {
+    async change(change, validateBeforeCommit) {
       let result;
-      await storage.update(async (data) => {
-        result = await change(data);
-        return data;
-      });
+      await storage.update(
+        async (data) => {
+          result = await change(data);
+          return data;
+        },
+        true,
+        validateBeforeCommit,
+      );
       return result;
     },
   };
@@ -50,6 +66,9 @@ export function createNativeDelegation({
     version,
     emit,
     deliver,
+    observeTask: config.exchangeLedgerPath
+      ? undefined
+      : (task) => observeExchange?.(task.sourceRuntime, task),
     resourceThreadId: (task, id) =>
       resourceId(resourceTarget(task.parentId).backendId, id),
     changed: () => refresh().catch(console.error),
@@ -72,6 +91,9 @@ export function createNativeDelegation({
       entry === backendEntry(source.id) &&
       !entry?.changing &&
       entry?.adapter?.ready;
+    const requireConnection = () => {
+      if (!connected()) throw new Error("委派发起后端连接已变更");
+    };
     const { turnId } = actor;
     // Native MCP can reach the bridge before Codex publishes turn/started.
     if (
@@ -95,12 +117,13 @@ export function createNativeDelegation({
     );
     if (!parent?.cwd) throw new Error("找不到委派发起会话的工作目录");
     const { response, task, obsolete } = await store.change(async (data) => {
-      if (!connected()) throw new Error("委派发起后端连接已变更");
+      requireConnection();
       const authorized =
         source.id === "claude"
           ? parent.delegationTurnId === turnId
           : await modes.codexEnabledForResume(source, actor.threadId);
       if (!authorized) throw new Error("请先为当前对话开启委派模式。");
+      requireConnection();
       const previous = findDelegationTask(
         data.tasks,
         { id, runtimeId: sourceRuntime },
@@ -133,7 +156,8 @@ export function createNativeDelegation({
         task,
         obsolete: step && step !== task.steps.at(-1) && pending,
       };
-    });
+    }, requireConnection);
+    await recordExchange?.(sourceRuntime, actor, request, task);
     if (obsolete) runtime.resolveRequest(id, obsolete.localId);
     runtime.publish(task);
     runtime.wake();
@@ -174,6 +198,21 @@ export function createNativeDelegation({
         to,
         body: JSON.stringify({ task_id: wireId, ...payload }),
       };
+      const unified = await deliverExchange?.(
+        envelope,
+        task,
+        notice,
+        task.sourceRuntime,
+      );
+      if (unified) {
+        if (["delivered", "failed"].includes(unified.status))
+          await store.change((data) => {
+            const item = data.notices[notice.id];
+            if (["queued", "submitting"].includes(item.status))
+              item.status = unified.status;
+          });
+        return;
+      }
       if (claiming) {
         const claimed = await store.change((data) => {
           const item = data.notices[notice.id];
@@ -258,9 +297,10 @@ export function createNativeDelegation({
       await refresh();
       runtime.wake();
     },
-    close() {
+    async close() {
       stopped = true;
       runtime.close();
+      await storage.close?.();
     },
   };
 }

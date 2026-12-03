@@ -1,3 +1,4 @@
+import { isConversationServer } from "../../conversation-manager/names.mjs";
 import {
   formatConversationMessage,
   matchesConversationMessage,
@@ -48,7 +49,7 @@ function isDelivery(item, envelope) {
   return (
     item.type === "functionCallOutput" &&
     item.name === notificationName &&
-    item.namespace === codexConversationMcpName &&
+    isConversationServer(item.namespace) &&
     matchesConversationMessage(item.output, envelope)
   );
 }
@@ -204,12 +205,19 @@ export function createCodexConversationManager({
     try {
       const thread = await read(threadId);
       if (!thread)
-        return { status: "failed", reason: "目标 Codex 会话已不存在。" };
-      if (!envelope.delegation && archived(thread))
-        return { status: "failed", reason: "目标 Codex 会话已归档。" };
+        return {
+          status: envelope.deliveryPolicy?.persistentTracking
+            ? "deferred"
+            : "failed",
+          reason: "目标 Codex 会话已不存在。",
+        };
+      if (archived(thread))
+        return { status: "deferred", reason: "目标 Codex 会话已归档。" };
       if (thread.ephemeral || thread.canAcceptDirectInput === false)
         return {
-          status: "failed",
+          status: envelope.deliveryPolicy?.persistentTracking
+            ? "deferred"
+            : "failed",
           reason: "目标 Codex 会话拒绝直接接收消息。",
         };
       if (
@@ -275,7 +283,7 @@ export function createCodexConversationManager({
     const threadId = envelope.to.threadId;
     const evidence = receipt?.evidence;
     const incomplete = (outcome) =>
-      envelope.delegation ? outcome : unresolved(receipt, outcome);
+      receipt?.persistentTracking ? outcome : unresolved(receipt, outcome);
     const pending = (reason) =>
       incomplete({
         status: evidence ? "queued" : "unknown",
@@ -320,9 +328,7 @@ export function createCodexConversationManager({
     };
 
     try {
-      const thread = envelope.delegation
-        ? null
-        : await read(threadId).catch(() => null);
+      const thread = await read(threadId).catch(() => null);
       // Recheck the live page for an item added to a racing turn, then advance
       // at most one older page. The durable cursor also survives bridge restart.
       const latest = await readPage(undefined);
@@ -341,6 +347,17 @@ export function createCodexConversationManager({
       const olderMatch = older && find(older);
       if (olderMatch) return olderMatch;
       const historyCursor = older?.nextCursor ?? null;
+      if (
+        archivedHistory &&
+        historyCursor === null &&
+        receipt?.persistentTracking
+      )
+        return {
+          status: "deferred",
+          reason: "等待归档会话恢复可写",
+          archivedHistory,
+          historyCursor,
+        };
       if (archivedHistory && historyCursor === null)
         return {
           status: "failed",
@@ -417,7 +434,9 @@ export function createCodexConversationManager({
         reviewingTurns.delete(threadId);
       for (const lease of leases) {
         if (lease.threadId !== threadId) continue;
-        if (closed) release(lease);
+        // A preceding unsubscribe can report thread/closed after a new resume.
+        // The submitting lease remains owned until its request settles.
+        if (closed && lease.turnId) release(lease);
         if (method !== "turn/completed" || !turn?.id) continue;
         if (turn.id === lease.turnId) release(lease);
         else if (!lease.turnId) lease.earlyCompletions.add(turn.id);

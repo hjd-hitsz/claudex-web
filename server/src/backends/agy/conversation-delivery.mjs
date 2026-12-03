@@ -1,10 +1,10 @@
+import { conversationServerName as agyConversationServerName } from "../../conversation-manager/names.mjs";
+export { conversationServerName as agyConversationServerName } from "../../conversation-manager/names.mjs";
 import { readFile } from "node:fs/promises";
 import {
   conversationMessageItem,
   formatConversationMessage,
 } from "../../conversation-manager/message.mjs";
-
-export const agyConversationServerName = "claudex_delegation";
 
 export async function acpProcessIdentity(pid) {
   if (!pid) return undefined;
@@ -51,8 +51,8 @@ export function createAgyConversationDelivery({ store, sessions, files }) {
     status: sessions.active.has(session.id) ? "running" : "idle",
   });
   const closed = (session) => !session || session.deleted || session.archived;
-  const unavailable = () => ({
-    status: "failed",
+  const unavailable = (envelope) => ({
+    status: envelope.deliveryPolicy?.persistentTracking ? "deferred" : "failed",
     reason: "目标 agy 会话已归档或关闭",
   });
   const evidence = (id) => ({
@@ -67,8 +67,25 @@ export function createAgyConversationDelivery({ store, sessions, files }) {
     const receipt = session?.peerDeliveries?.[envelope.id];
     if (receipt?.confirmed)
       return { status: "delivered", evidence: evidence(envelope.id) };
+    if (!receipt && envelope.recoveredText) {
+      if (busy(id))
+        return { status: "unknown", reason: "等待原生结果提交结束后核对" };
+      await sessions.closeForHistory(id);
+      const updates = await sessions.replay(session);
+      return replayContains(updates, envelope.recoveredText)
+        ? {
+            status: "delivered",
+            evidence: { ...evidence(envelope.id), source: "agy-session-load" },
+          }
+        : { status: "unknown", reason: "旧结果提交缺少安全重试所需的原生回执" };
+    }
     if (!receipt?.nativeId || receipt.retry)
-      return closed(session) ? unavailable() : { status: "deferred" };
+      return closed(session)
+        ? unavailable(envelope)
+        : {
+            status: "deferred",
+            ...(envelope.deliveryPolicy && { safeToRetry: true }),
+          };
     if (busy(id)) return { status: "queued", evidence: evidence(envelope.id) };
     if (session.nativeId !== receipt.nativeId)
       return { status: "unconfirmed", reason: "agy 原生会话已变更" };
@@ -93,8 +110,11 @@ export function createAgyConversationDelivery({ store, sessions, files }) {
             evidence: { ...evidence(envelope.id), source: "agy-session-load" },
           }
         : closed(session)
-          ? unavailable()
-          : { status: "deferred" };
+          ? unavailable(envelope)
+          : {
+              status: "deferred",
+              ...(envelope.deliveryPolicy && { safeToRetry: true }),
+            };
     } finally {
       sessions.rewriting.delete(id);
     }
@@ -117,7 +137,7 @@ export function createAgyConversationDelivery({ store, sessions, files }) {
     async deliver(envelope) {
       const id = envelope.to.threadId;
       const session = (await store.read()).sessions[id];
-      if (closed(session)) return unavailable();
+      if (closed(session)) return unavailable(envelope);
       const prior = session.peerDeliveries?.[envelope.id];
       if (prior && !prior.retry) return reconcile(envelope);
       if (busy(id)) return { status: "deferred", reason: "agy 会话正在执行" };
@@ -138,7 +158,11 @@ export function createAgyConversationDelivery({ store, sessions, files }) {
       sessions
         .prompt(
           session,
-          { id: envelope.id, items: [item], peerPrompt: text },
+          {
+            id: envelope.id,
+            items: envelope.presentationItems ?? [item],
+            peerPrompt: text,
+          },
           {},
           content,
           accepted,

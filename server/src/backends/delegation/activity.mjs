@@ -4,25 +4,29 @@ import { resourceId } from "../../../../shared/backend-identity.mjs";
 import { agyStateDirectory } from "../agy/configuration.mjs";
 import { agySessionStatePath } from "../agy/session-store.mjs";
 import { currentResultNotice, executing } from "./delegation-store.mjs";
+import { readRuntimeDocument } from "../../exchange/read-runtime-document.mjs";
 
 export const nativeDelegationStatePath = (configDir) =>
   join(configDir, "delegation", "state.json");
 
-function readIndex(path, agy) {
+function readIndex(path, agy, ledgerPath) {
   let revision;
   let indexed;
   return async () => {
+    const document = await readRuntimeDocument(path, ledgerPath);
     let info;
     try {
-      info = await stat(path, { bigint: true });
+      if (!document) info = await stat(path, { bigint: true });
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       revision = undefined;
       return [];
     }
-    const next = [info.dev, info.ino, info.mtimeNs].join(":");
+    const next = document
+      ? "document:" + document.revision
+      : [info.dev, info.ino, info.mtimeNs].join(":");
     if (next !== revision) {
-      const state = JSON.parse(await readFile(path, "utf8"));
+      const state = document?.value ?? JSON.parse(await readFile(path, "utf8"));
       const pending = new Set(
         Object.values(state.notices)
           .filter(
@@ -51,11 +55,16 @@ function readIndex(path, agy) {
   };
 }
 
-export function createDelegationActivity(configDir, agyEnabled) {
-  const native = readIndex(nativeDelegationStatePath(configDir), false);
+export function createDelegationActivity(configDir, agyEnabled, ledgerPath) {
+  const native = readIndex(
+    nativeDelegationStatePath(configDir),
+    false,
+    ledgerPath,
+  );
   const agy = readIndex(
     agySessionStatePath(agyStateDirectory(configDir)),
     true,
+    ledgerPath,
   );
   return async () =>
     (await Promise.all([native(), agyEnabled() ? agy() : []])).flat();

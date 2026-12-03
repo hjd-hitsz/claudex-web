@@ -1,3 +1,5 @@
+import { conversationServerName } from "./names.mjs";
+export { conversationServerName as claudeConversationServerName } from "./names.mjs";
 import { readThreadTool } from "./read-thread.mjs";
 import { readPromptSections } from "../prompts.mjs";
 
@@ -12,11 +14,27 @@ const evidenceList = {
   maxItems: 8,
 };
 
-export const delegationToolName = "delegate_task";
-export const claudeConversationServerName = "claudex_conversation";
-export const claudeDelegationToolName = `mcp__${claudeConversationServerName}__${delegationToolName}`;
+// Deprecated receive-only alias for tool catalogs loaded before ask_* rollout.
+// Removal: 14 days after the next release (expected 2026-12-10).
+// See docs/future_plan.md#delegate_task-兼容别名移除.
+export const legacyDelegationToolName = "delegate_task";
+export const codexAskToolName = "ask_claude";
+export const claudeAskToolName = "ask_codex";
+export const askToolNames = [codexAskToolName, claudeAskToolName];
+export const isAskTool = (name) =>
+  askToolNames.includes(name) || name === legacyDelegationToolName;
+export const claudeDelegationToolName = `mcp__${conversationServerName}__${claudeAskToolName}`;
 
 const workflow = readPromptSections("delegation/workflow.md");
+
+export function validateConversationKeys(args, fields) {
+  if (
+    Object.keys(args).some(
+      (field) => field !== "action" && !fields.includes(field),
+    )
+  )
+    throw new Error("参数与当前会话操作不匹配");
+}
 
 export const delegationStepToolName = "read_delegation_step";
 export const delegationStepTool = {
@@ -44,8 +62,8 @@ export const conversationTools = [
   readThreadTool,
   delegationStepTool,
   {
-    name: delegationToolName,
-    description: descriptions("delegateTask"),
+    name: codexAskToolName,
+    description: descriptions("askTask"),
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -133,12 +151,29 @@ export const conversationTools = [
   },
 ];
 
+export function canonicalAskName(source, name) {
+  const canonical = source === "claude" ? claudeAskToolName : codexAskToolName;
+  if (name !== canonical && name !== legacyDelegationToolName)
+    throw new Error("请求工具与当前发起端不匹配");
+  return canonical;
+}
+
+export function conversationToolsFor(source) {
+  const name = { codex: codexAskToolName, claude: claudeAskToolName }[source];
+  if (!name) throw new Error("会话工具发起端无效");
+  return conversationTools.map((tool) =>
+    tool.name === codexAskToolName ? { ...tool, name } : tool,
+  );
+}
+
 export const peerConversationTools = conversationTools.filter(({ name }) =>
   ["list_active_threads", "thread_chat", "read_thread"].includes(name),
 );
 
 export function conversationArguments(name, args = {}) {
-  const tool = conversationTools.find((entry) => entry.name === name);
+  const tool = conversationTools.find(
+    (entry) => entry.name === (isAskTool(name) ? codexAskToolName : name),
+  );
   if (!tool) throw new Error("未知会话工具");
   const { properties, required = [] } = tool.inputSchema;
   if (!args || typeof args !== "object" || Array.isArray(args))

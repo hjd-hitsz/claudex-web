@@ -27,7 +27,7 @@ import {
   isDelegationThread,
 } from "../delegation/delegation-history.mjs";
 import {
-  createAgyStore,
+  createConfiguredAgyStore,
   agyPage,
   agyThread,
   nowSeconds,
@@ -49,7 +49,7 @@ export function createAgyAdapter({
   let backend = initialBackend;
   let ready = false;
   let error = "";
-  const store = createAgyStore(backend.stateDir);
+  const store = createConfiguredAgyStore(backend, config);
   const getBackend = () => backend;
   const quota = createAgyQuota(getBackend);
   const execution = createDelegations({
@@ -492,6 +492,7 @@ export function createAgyAdapter({
       history.close();
       execution.close();
       sessions.close();
+      return store.close?.();
     },
   };
 }

@@ -26,5 +26,10 @@ export function decodeAddress(value = "") {
 }
 
 export function sameAddress(left, right) {
-  return left.runtimeId === right.runtimeId && left.threadId === right.threadId;
+  return Boolean(
+    left &&
+    right &&
+    left.runtimeId === right.runtimeId &&
+    left.threadId === right.threadId,
+  );
 }

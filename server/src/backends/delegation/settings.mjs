@@ -2,7 +2,7 @@ import { readAgyRole } from "../agy/role-settings.mjs";
 import { readPromptSections, renderPrompt } from "../../prompts.mjs";
 import {
   claudeDelegationToolName,
-  delegationToolName,
+  codexAskToolName,
 } from "../../conversation-manager/tools.mjs";
 
 const workflow = readPromptSections("delegation/workflow.md");
@@ -96,7 +96,7 @@ export async function resolveNativeSecretaryRole(settings, source) {
   return [
     renderPrompt(workflow("nativeSecretary"), {
       backend: source === "claude" ? "Codex" : "Claude Code",
-      tool: source === "claude" ? claudeDelegationToolName : delegationToolName,
+      tool: source === "claude" ? claudeDelegationToolName : codexAskToolName,
     }),
     await resolveSourcePrompt(settings, source),
   ].join("\n\n");

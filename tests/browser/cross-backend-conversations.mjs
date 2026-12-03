@@ -131,7 +131,7 @@ codex.on("connection", (socket) =>
     if (id === undefined) return;
     if (method === "thread/resume")
       endpoint = JSON.parse(
-        params.config["mcp_servers.claudex_conversations"].env
+        params.config["mcp_servers.claudex_conversation"].env
           .CLAUDEX_CONVERSATION_ENDPOINT,
       );
     try {

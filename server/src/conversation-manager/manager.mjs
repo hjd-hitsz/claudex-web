@@ -1,3 +1,4 @@
+import { conversationToolName } from "./names.mjs";
 import { messageView, publicStatus, threadInfo } from "./message-view.mjs";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import { runtimeIdentity, sameAddress } from "./address.mjs";
@@ -7,6 +8,9 @@ import { projectMessageSources } from "./message-provenance.mjs";
 import { readConversation } from "./read-thread.mjs";
 import { createConversationGateway } from "./gateway.mjs";
 import { openConversationStore } from "./store.mjs";
+import { exchangeGatewayOperation } from "../exchange/gateway-operations.mjs";
+import { exchangeManagerHooks } from "../exchange/manager-hooks.mjs";
+import { messageParticipant } from "./message-access.mjs";
 import {
   conversationLifecycle,
   createConversationActivity,
@@ -16,36 +20,25 @@ import {
 import {
   conversationArguments,
   delegationStepToolName,
-  delegationToolName,
+  isAskTool,
+  canonicalAskName,
+  validateConversationKeys as validateKeys,
 } from "./tools.mjs";
 
-const receiptStates = new Set([
-  "deferred",
-  "queued",
-  "delivered",
-  "failed",
-  "unknown",
-  "unconfirmed",
-]);
+const receiptStates = new Set(
+  "deferred queued delivered failed unknown unconfirmed".split(" "),
+);
 const dispatchKey = ({ runtimeId, threadId }) =>
   JSON.stringify([runtimeId, threadId]);
 const replyPriority = (item) =>
   Number(item.status === "accepted" && !!item.replyTo);
-
-function validateKeys(args, fields) {
-  if (
-    Object.keys(args).some(
-      (field) => field !== "action" && !fields.includes(field),
-    )
-  )
-    throw new Error("参数与当前会话操作不匹配");
-}
 
 export function createConversationManager({
   configDir,
   readRuntime = () => ({}),
   readDelegations = async () => [],
   retryMs = 5000,
+  storeFactory = openConversationStore,
   reportError = (error) =>
     console.error("Conversation manager:", error.message),
 }) {
@@ -90,11 +83,15 @@ export function createConversationManager({
       readHistory,
     };
     backends.set(runtimeId, entry);
+    store?.registerRuntime?.(backend);
     wake();
     return {
       callConversationTool: (receiver, name, args) =>
         invoke(runtimeId, receiver, name, args, entry),
-      conversationToolEndpoint: gateway.endpoint(runtimeId),
+      conversationToolEndpoint: {
+        ...gateway.endpoint(runtimeId),
+        exchangeProtocol: store?.externalScheduler ? 1 : 0,
+      },
     };
   }
 
@@ -103,20 +100,7 @@ export function createConversationManager({
       throw new Error("会话管理器连接已过期，请重试");
   }
 
-  function participant(id, actor, recipientOnly = false) {
-    const item = store.get(id);
-    if (
-      !item ||
-      (!sameAddress(item.to, actor) &&
-        (recipientOnly || !sameAddress(item.from, actor)))
-    )
-      throw new Error(
-        recipientOnly
-          ? "当前会话无法回复这条消息，请使用自己收到的原消息 ID。"
-          : "当前会话无法访问这条消息",
-      );
-    return item;
-  }
+  const participant = (...args) => messageParticipant(store, ...args);
 
   async function submit(sender, entry, adapter, callId, args) {
     const sending = args.action === "send";
@@ -176,6 +160,7 @@ export function createConversationManager({
       threadInfo(destination, recipient),
       args.body,
       args.expectReply === true,
+      { source, destination },
     );
     const currentTarget = backends.get(recipient.runtimeId);
     const reason = !currentTarget?.enabled
@@ -192,7 +177,8 @@ export function createConversationManager({
       reason &&
       !processing.has(dispatchKey(recipient))
     ) {
-      store.update(item.id, "failed", { reason });
+      if (store.externalScheduler) store.wait(item.id, reason);
+      else store.update(item.id, "failed", { reason });
       return summarize(store.get(item.id));
     }
     if (item.status === "accepted" && !currentTarget?.getAdapter())
@@ -213,15 +199,18 @@ export function createConversationManager({
   async function invoke(runtimeId, context, name, input, boundEntry) {
     const entry = boundEntry ?? backends.get(runtimeId);
     current(runtimeId, entry);
+    if (name?.startsWith("exchange/") && entry.backendId === "agy")
+      return exchangeGatewayOperation(store, runtimeId, context, name, input);
     const adapter = entry?.getAdapter();
     if (!adapter || typeof context?.threadId !== "string" || !context.threadId)
       throw new Error("会话工具需要已就绪的原生会话");
+    name = conversationToolName(name);
     const args = conversationArguments(name, input);
     const actor = { runtimeId, threadId: context.threadId };
-    if (name === delegationToolName || name === delegationStepToolName) {
+    if (isAskTool(name) || name === delegationStepToolName) {
       if (!entry.delegation) throw new Error("当前后端未接入委派模式");
       return entry.delegation(
-        name,
+        isAskTool(name) ? canonicalAskName(entry.backendId, name) : name,
         { ...actor, turnId: context.turnId, callId: context.callId },
         args,
       );
@@ -260,10 +249,18 @@ export function createConversationManager({
       validateKeys(args, ["messageId"]);
       if (!args.messageId) throw new Error("结束跟踪或等待须提供消息 ID");
       const item = participant(args.messageId, actor);
-      if (!sameAddress(item.from, actor))
+      if (
+        !(store.canClose
+          ? store.canClose(item.id, actor)
+          : sameAddress(item.from, actor))
+      )
         throw new Error("只有发送方可以结束跟踪或等待");
       if (args.action === "stop_tracking") {
-        if (item.status === "queued" || item.status === "unknown") {
+        if (
+          item.status === "queued" ||
+          item.status === "unknown" ||
+          (store.externalScheduler && item.status === "accepted")
+        ) {
           store.update(item.id, "unconfirmed", {
             ...item.receipt,
             trackingEnded: "sender",
@@ -417,6 +414,10 @@ export function createConversationManager({
 
   function wake(recipient) {
     if (closed || !store) return;
+    if (store.externalScheduler) {
+      store.wake().catch(reportError);
+      return;
+    }
     const state = recipient && processing.get(dispatchKey(recipient));
     if (state) {
       state.rescan = true;
@@ -435,6 +436,7 @@ export function createConversationManager({
   }
 
   return {
+    ...exchangeManagerHooks(() => store),
     bindBackend,
     readHistory,
     projectSources: (value, backend, threadId, turnId) =>
@@ -470,8 +472,9 @@ export function createConversationManager({
     async start() {
       try {
         await gateway.start();
-        store = await openConversationStore(
+        store = await storeFactory(
           join(configDir, "conversation-manager"),
+          backends,
         );
       } catch (error) {
         await gateway.close();
@@ -483,11 +486,12 @@ export function createConversationManager({
       closed = true;
       clearTimeout(timer);
       try {
+        await gateway.drain();
         await Promise.allSettled(
           [...processing.values()].map(({ job }) => job),
         );
       } finally {
-        store?.close();
+        await store?.close();
         await gateway.close();
       }
     },

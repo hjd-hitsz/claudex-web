@@ -1,3 +1,4 @@
+import { conversationServerNames } from "../../conversation-manager/names.mjs";
 import { readPromptSections } from "../../prompts.mjs";
 import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import type {
@@ -9,14 +10,15 @@ import { z } from "zod";
 import { conversationCollaborationInstructions } from "../../conversation-manager/instructions.mjs";
 import {
   claudeConversationServerName,
-  conversationTools,
-  delegationToolName,
+  conversationToolsFor,
+  claudeAskToolName,
+  legacyDelegationToolName,
   delegationStepToolName,
 } from "../../conversation-manager/tools.mjs";
 import type { ConversationTool } from "./conversation-protocol.d.mts";
 import type { ActiveExecution } from "./execution-types.d.mts";
 
-const schemas = conversationTools.map((definition) => ({
+const schemas = conversationToolsFor("claude").map((definition) => ({
   ...definition,
   schema: (
     z.fromJSONSchema(
@@ -35,7 +37,7 @@ function claudeConversationTools(
   acceptDelegation: boolean,
 ) {
   const tools = schemas
-    .filter(({ name }) => acceptDelegation || name !== delegationToolName)
+    .filter(({ name }) => acceptDelegation || name !== claudeAskToolName)
     .map((definition) =>
       tool(
         definition.name,
@@ -43,7 +45,7 @@ function claudeConversationTools(
         definition.schema,
         async (args) => {
           try {
-            const delegating = definition.name === delegationToolName;
+            const delegating = definition.name === claudeAskToolName;
             const active = delegating ? current() : undefined;
             if (delegating && !active)
               throw new Error("委派请求须来自当前执行中的轮次");
@@ -68,7 +70,7 @@ function claudeConversationTools(
           }
         },
         {
-          alwaysLoad: [delegationToolName, delegationStepToolName].includes(
+          alwaysLoad: [claudeAskToolName, delegationStepToolName].includes(
             definition.name,
           ),
         },
@@ -119,14 +121,14 @@ export async function confirmClaudeDelegationTool(query: Query) {
   );
   if (
     server?.status !== "connected" ||
-    !server.tools?.some(({ name }) => name === delegationToolName)
+    !server.tools?.some(({ name }) => name === claudeAskToolName)
   )
     throw new Error("Claude 原生会话尚未加载派单工具。");
 }
 
 export function conversationToolGuard(): HookCallbackMatcher {
   return {
-    matcher: `^mcp__${claudeConversationServerName}__(list_active_threads|thread_chat|read_thread|${delegationToolName}|${delegationStepToolName})$`,
+    matcher: `^mcp__(?:${conversationServerNames.join("|")})__(list_active_threads|thread_chat|read_thread|${claudeAskToolName}|${legacyDelegationToolName}|${delegationStepToolName})$`,
     onFailure: "block",
     hooks: [
       async (input) => {

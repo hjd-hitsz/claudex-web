@@ -13,6 +13,7 @@ const application = createWebApplication({
   tls,
   authentication,
   version: readVersion(),
+  persistentExchanges: true,
 });
 try {
   await application.start();

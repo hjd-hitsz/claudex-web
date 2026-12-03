@@ -40,7 +40,7 @@ await writeFile(
   JSON.stringify({
     auth: { type: "gemini-api-key" },
     modelProvider: "gemini",
-    permissions: { allow: ["mcp(claudex_delegation)"] },
+    permissions: { allow: ["mcp(claudex_conversation)"] },
   }),
   { mode: 0o600 },
 );
@@ -167,7 +167,7 @@ const proxy = createServer(async (request, response) => {
     ),
   );
   const target = tools.find(
-    ({ name }) => name === "mcp_claudex_delegation_ask_codex",
+    ({ name }) => name === "mcp_claudex_conversation_ask_codex",
   );
   const follow = initialMessage?.parts?.some(({ text }) =>
     text?.includes("AGY_NATIVE_SCOPE_CONFLICT"),
@@ -178,7 +178,7 @@ const proxy = createServer(async (request, response) => {
   if (serialized.includes("AGY_NATIVE_SCOPE_CONFLICT") && followResult)
     rejected = followResult.functionResponse;
   const lookup = tools.find(
-    ({ name }) => name === "mcp_claudex_delegation_read_delegation_step",
+    ({ name }) => name === "mcp_claudex_conversation_read_delegation_step",
   );
   const gotStep = serialized.includes("FIXTURE_NATIVE_STEP_OUTPUT");
   const part =
@@ -402,7 +402,7 @@ try {
           "write_file",
           "edit_file",
           "ask_question",
-          "mcp_claudex_delegation_ask_codex",
+          "mcp_claudex_conversation_ask_codex",
         ].every((name) => tools.includes(name)),
     ),
   );
@@ -562,7 +562,7 @@ try {
         [
           "read_file",
           "ask_question",
-          "mcp_claudex_delegation_read_delegation_step",
+          "mcp_claudex_conversation_read_delegation_step",
         ].every((name) => tools.includes(name)),
       ),
   );

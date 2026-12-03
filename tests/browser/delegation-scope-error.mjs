@@ -52,7 +52,7 @@ const codexItems = [
   {
     id: "fixture-success",
     type: "mcpToolCall",
-    tool: "delegate_task",
+    tool: "ask_claude",
     status: "completed",
     result: { content: [{ type: "text", text: "委派任务已受理。" }] },
   },

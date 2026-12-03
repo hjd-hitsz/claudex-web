@@ -48,6 +48,7 @@ type WorkerAdapterOptions<Client> = {
   send: (client: Client, message: RpcMessage) => void;
   broadcast: (message: WorkerState | RpcMessage) => void;
   callConversationTool?: ConversationTool;
+  allowUpgrade?: boolean;
 };
 
 type PendingRequest = {
@@ -62,6 +63,7 @@ export function createClaudeWorkerAdapter<Client>({
   send,
   broadcast,
   callConversationTool,
+  allowUpgrade = true,
 }: WorkerAdapterOptions<Client>) {
   const location = workerLocation(backend);
   const options: WorkerOptions = {
@@ -324,7 +326,8 @@ export function createClaudeWorkerAdapter<Client>({
           },
         ));
     mayUpgrade =
-      !initialized.generation || options.generation > initialized.generation;
+      allowUpgrade &&
+      (!initialized.generation || options.generation > initialized.generation);
     initializing = false;
     publish();
   }

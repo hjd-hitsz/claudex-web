@@ -101,7 +101,7 @@ const gemini = createServer(async (req, res) => {
   const tools =
     body.tools?.flatMap((item) => item.functionDeclarations || []) || [];
   const target = tools.find(
-    ({ name }) => name === "mcp_claudex_delegation_ask_codex",
+    ({ name }) => name === "mcp_claudex_conversation_ask_codex",
   );
   const trace = ["外部终端验证", "主会话终端验证"].find((name) =>
     text.includes(name),
@@ -466,7 +466,7 @@ try {
   await openPlugins();
   const plugins = page.getByRole("dialog", { name: "插件与连接" });
   await plugins.getByText("当前工作目录没有已安装插件。").waitFor();
-  await plugins.getByText("claudex_delegation", { exact: true }).waitFor();
+  await plugins.getByText("claudex_conversation", { exact: true }).waitFor();
   await plugins.getByText(/\d+ 项工具 · 已连接/).waitFor();
   assert.equal(await plugins.getByRole("alert").count(), 0);
   await capture("02-plugins-empty-light");
@@ -656,7 +656,7 @@ try {
   await button("显示侧栏").click();
   await button("插件与连接").waitFor();
   await openPlugins();
-  await plugins.getByText("claudex_delegation", { exact: true }).waitFor();
+  await plugins.getByText("claudex_conversation", { exact: true }).waitFor();
   await capture("07-plugins-mobile-dark");
   await page.keyboard.press("Escape");
   await button("收起侧栏").click();

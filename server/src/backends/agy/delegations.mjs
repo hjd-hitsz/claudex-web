@@ -38,6 +38,16 @@ export function createDelegations({
     version,
     emit,
     deliver,
+    observeTask: (task) => {
+      if (config.exchangeLedgerPath) return;
+      const endpoint = conversationEndpoint?.();
+      if (endpoint?.exchangeProtocol)
+        return callConversationGateway(endpoint, {
+          threadId: task.parentId,
+          name: "exchange/projectExecution",
+          args: { task },
+        });
+    },
     validateParent: store.session,
   });
   function agyEntry(token) {
@@ -171,6 +181,14 @@ export function createDelegations({
         obsolete: previous !== task.steps.at(-1).id && request,
       };
     });
+    const endpoint = conversationEndpoint?.();
+    if (endpoint?.exchangeProtocol)
+      await callConversationGateway(endpoint, {
+        threadId: entry.id,
+        turnId: turn.id,
+        name: "exchange/recordExecution",
+        args: { task, request: input },
+      });
     if (obsolete) runtime.resolveRequest(task.parentId, obsolete.localId);
     runtime.publish(task);
     runtime.wake();
@@ -208,6 +226,36 @@ export function createDelegations({
   }
   async function deliver(notice, state) {
     const session = state.sessions[notice.parentId];
+    const endpoint = conversationEndpoint?.();
+    if (config.exchangeLedgerPath && !endpoint?.exchangeProtocol) return;
+    if (endpoint?.exchangeProtocol) {
+      const task = state.tasks[notice.taskId];
+      const presentation = delegationNotice(notice, task);
+      const outcome = await callConversationGateway(endpoint, {
+        threadId: notice.parentId,
+        name: "exchange/result",
+        args: {
+          task,
+          notice,
+          envelope: {
+            id: notice.stepId,
+            from: {
+              threadId: task.executor?.threadId,
+              title: task.target === "codex" ? "Codex" : "Claude Code",
+            },
+            to: { threadId: notice.parentId },
+            body: presentation.prompt[0].text,
+            serializedText: presentation.prompt[0].text,
+            presentationItems: presentation.items,
+          },
+        },
+      });
+      if (["delivered", "failed"].includes(outcome.status))
+        await store.change((data) => {
+          data.notices[notice.id].status = outcome.status;
+        });
+      return;
+    }
     if (
       !session ||
       session.deleted ||

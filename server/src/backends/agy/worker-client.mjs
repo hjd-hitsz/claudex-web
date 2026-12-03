@@ -108,7 +108,9 @@ export function createAgyWorkerAdapter({
       const snapshot = await peer.call("state");
       if (
         conversationToolEndpoint &&
-        snapshot.params.conversationProtocol !== 1
+        (snapshot.params.conversationProtocol !== 1 ||
+          (conversationToolEndpoint.exchangeProtocol &&
+            snapshot.params.exchangeProtocol !== 2))
       ) {
         publish(snapshot);
         const exited = new Promise((resolve) =>

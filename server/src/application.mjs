@@ -7,6 +7,7 @@ import { createHttpHandler } from "./http/router.mjs";
 import { createBusinessHttpHandler } from "./http/business.mjs";
 import { createBackendManager } from "./backends/manager.mjs";
 import { createConversationManager } from "./conversation-manager/manager.mjs";
+import { createExchangeServiceClient } from "./exchange/service-client.mjs";
 import { createDelegationActivity } from "./backends/delegation/activity.mjs";
 import { sendRpcText } from "./rpc-transport.mjs";
 import {
@@ -21,18 +22,27 @@ export function createWebApplication({
   authentication,
   version,
   runP2pTunnel,
+  persistentExchanges = false,
 }) {
   let requestsInFlight = 0;
   let closing = false;
-  const conversations = createConversationManager({
-    configDir: config.configDir,
-    readRuntime: () => state().params,
-    readDelegations: createDelegationActivity(config.configDir, () =>
-      state().params.backends.some(
-        ({ id, enabled }) => id === "agy" && enabled,
-      ),
-    ),
-  });
+  const conversations = persistentExchanges
+    ? {
+        start: async () => {},
+        close: async () => {},
+        onNotification: () => {},
+        listActivity: () => bridge.listActivity(),
+        trackRevert: (_id, invoke) => invoke(),
+      }
+    : createConversationManager({
+        configDir: config.configDir,
+        readRuntime: () => state().params,
+        readDelegations: createDelegationActivity(config.configDir, () =>
+          state().params.backends.some(
+            ({ id, enabled }) => id === "agy" && enabled,
+          ),
+        ),
+      });
   const maintenance = createServiceMaintenance({
     config,
     version,
@@ -84,7 +94,9 @@ export function createWebApplication({
         if (canSend(monitor)) sendText(monitor, state);
     }
   }
-  const bridge = createBackendManager({
+  const bridge = (
+    persistentExchanges ? createExchangeServiceClient : createBackendManager
+  )({
     config,
     version,
     send,
@@ -138,7 +150,9 @@ export function createWebApplication({
       monitors.handleUpgrade(request, socket, head, (monitor) => {
         monitor.on("error", () => {});
         monitor.on("message", () => monitor.close(1008, "只读维护连接"));
-        send(monitor, maintenanceState());
+        Promise.resolve(bridge.snapshot?.())
+          .then(() => send(monitor, maintenanceState()))
+          .catch((error) => console.error(error));
       });
       return;
     }
@@ -177,7 +191,10 @@ export function createWebApplication({
       bridge.releaseClient(client);
       releaseUnusedThreads();
     });
-    if (!client.authLinkId) send(client, state());
+    if (!client.authLinkId)
+      Promise.resolve(bridge.snapshot?.())
+        .then(() => send(client, state()))
+        .catch((error) => console.error(error));
 
     client.on("message", (bytes) => {
       if (

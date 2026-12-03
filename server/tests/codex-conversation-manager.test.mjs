@@ -169,7 +169,7 @@ test("defers a running recipient and submits an idle recipient at tool authority
       turnTrigger: "thread_chat",
       toolOutput: {
         name: "thread_chat_message",
-        namespace: "claudex_conversations",
+        namespace: "claudex_conversation",
         output: formatCodexMessage(envelope),
         retain: true,
       },
@@ -228,6 +228,34 @@ test("delivers a reply in a running turn after blockers clear", async () => {
     evidence: { turnId: "running-turn" },
   });
   assert.equal(calls.at(-1).args.toolOutput.output, formatCodexMessage(reply));
+});
+
+test("a preceding thread close does not release a newly submitting delivery lease", async () => {
+  const pending = Promise.withResolvers();
+  const called = Promise.withResolvers();
+  const f = fixture({
+    "thread/read": () => ({
+      thread: { id: target.threadId, status: { type: "idle" } },
+    }),
+    "turn/start": () => {
+      called.resolve();
+      return pending.promise;
+    },
+  });
+  const delivery = f.manager.deliver(envelope);
+  await called.promise;
+  f.manager.onEvent({
+    method: "thread/closed",
+    params: { threadId: target.threadId },
+  });
+  assert.deepEqual(f.released, []);
+  pending.resolve({ turn: { id: "new-turn" } });
+  assert.equal((await delivery).status, "queued");
+  f.manager.onEvent({
+    method: "turn/completed",
+    params: { threadId: target.threadId, turn: { id: "new-turn" } },
+  });
+  assert.deepEqual(f.released, [target.threadId]);
 });
 
 test("keeps a lost submission unresolved until the exact native output is found", async () => {
@@ -344,7 +372,7 @@ test("registers the MCP child on thread creation and both history resume paths",
     const prepared = codexConversationToolParams(method, params, endpoint);
     assert.equal(prepared.model, params.model);
     assert.equal(prepared.config.retainedChoice, true);
-    const registration = prepared.config["mcp_servers.claudex_conversations"];
+    const registration = prepared.config["mcp_servers.claudex_conversation"];
     assert.equal(registration.enabled, true);
     assert.match(registration.args[0], /conversation-mcp\.mjs$/);
     assert.deepEqual(

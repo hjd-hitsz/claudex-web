@@ -115,6 +115,7 @@ export function acceptDelegation(
   task.steps.push({
     id: randomUUID(),
     request: input.request.trim(),
+    requestId: input.request_id,
     ...(input.taskSummary && { taskSummary: input.taskSummary.trim() }),
     parentTurnId: turn.id,
     acceptedAt: Date.now(),

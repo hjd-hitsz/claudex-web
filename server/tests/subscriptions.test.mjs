@@ -65,7 +65,7 @@ for (const method of ["thread/start", "thread/resume", "thread/fork"]) {
       });
       const {
         "mcp_servers.claudex_references": referenceTool,
-        "mcp_servers.claudex_conversations": conversationTool,
+        "mcp_servers.claudex_conversation": conversationTool,
         ...config
       } = app.requests.find((request) => request.method === method).params
         .config;

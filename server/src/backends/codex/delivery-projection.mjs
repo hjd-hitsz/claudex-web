@@ -1,13 +1,13 @@
 import { conversationMessageItem } from "../../conversation-manager/message.mjs";
-import { codexConversationMcpName } from "./conversation-tools.mjs";
+import { isConversationServer } from "../../conversation-manager/names.mjs";
 
 export function projectCodexDeliveryItem(item) {
   return item.type === "functionCallOutput" &&
-    item.namespace === codexConversationMcpName &&
+    isConversationServer(item.namespace) &&
     item.name === "thread_chat_message" &&
     typeof item.output === "string"
     ? conversationMessageItem(item, item.output, {
-        serverName: codexConversationMcpName,
+        serverName: item.namespace,
       })
     : item;
 }

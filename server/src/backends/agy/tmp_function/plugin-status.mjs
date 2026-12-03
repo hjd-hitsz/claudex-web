@@ -4,6 +4,7 @@
 // 秘书会话的注入连接来自对应令牌的 MCP tools/list 和 ready 回执。
 // 切换条件：ACP 能返回实际安装状态、配置状态及会话级 MCP 连接和工具，
 // 并通过 docs/future_plan.md「插件与 MCP 状态」的切换检查。
+import { conversationServerName } from "../../../conversation-manager/names.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { networkProxyEnvironment } from "../../network-proxy.mjs";
@@ -108,7 +109,7 @@ export function agyPluginMethods({
         );
         const entry = entries.get(params.threadId);
         if (entry?.toolsReady && entry.mcpTools) {
-          const name = "claudex_delegation";
+          const name = conversationServerName;
           const server = {
             name,
             status: "connected",

@@ -43,18 +43,16 @@ test("秘书的旧委派记录只向执行端发送整理好的任务，原生�
 
 test("原生委派通过请求与调用回执去重，模型参数不携带宿主身份", () => {
   const data = { tasks: {}, receipts: {}, notices: {} };
-  const input = conversationArguments("delegate_task", {
+  const input = conversationArguments("ask_claude", {
     request: "检查工作区的构建结果",
     request_id: "build-check",
   });
   assert.throws(
-    () =>
-      conversationArguments("delegate_task", { ...input, token: "fixture" }),
+    () => conversationArguments("ask_claude", { ...input, token: "fixture" }),
     /token 无效/,
   );
   assert.throws(
-    () =>
-      conversationArguments("delegate_task", { ...input, threadId: "other" }),
+    () => conversationArguments("ask_claude", { ...input, threadId: "other" }),
     /threadId 无效/,
   );
   const args = {
@@ -109,13 +107,14 @@ test("委派模式默认关闭，按后端实例和对话保存", async (t) => {
 test("Codex 条件开放派单，关闭时恢复原生协作指令", () => {
   const params = { model: "fixture", effort: "low" };
   const endpoint = { socketPath: "fixture" };
-  const configKey = "mcp_servers.claudex_conversations";
+  const configKey = "mcp_servers.claudex_conversation";
   const ordinary = codexConversationToolParams(
     "thread/resume",
     params,
     endpoint,
   );
   assert.deepEqual(ordinary.config[configKey].disabled_tools, [
+    "ask_claude",
     "delegate_task",
   ]);
   assert.equal(codexSecretaryTurn(params, {}), params);

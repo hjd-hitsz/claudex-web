@@ -1,7 +1,11 @@
+import { conversationToolName } from "../../conversation-manager/names.mjs";
 import { createInterface } from "node:readline";
 import { callConversationGateway } from "../../conversation-manager/gateway-client.mjs";
 import { conversationCollaborationInstructions } from "../../conversation-manager/instructions.mjs";
-import { conversationTools } from "../../conversation-manager/tools.mjs";
+import {
+  conversationToolsFor,
+  legacyDelegationToolName,
+} from "../../conversation-manager/tools.mjs";
 import { codexConversationMcpName } from "./conversation-tools.mjs";
 
 const endpoint = JSON.parse(process.env.CLAUDEX_CONVERSATION_ENDPOINT);
@@ -10,7 +14,7 @@ const referenceOnly = process.argv[2] === "read";
 const serverName = referenceOnly
   ? "claudex_references"
   : codexConversationMcpName;
-const tools = conversationTools.filter(
+const tools = conversationToolsFor("codex").filter(
   ({ name }) => (name === "read_thread") === referenceOnly,
 );
 
@@ -21,7 +25,11 @@ function reply(id, payload) {
 }
 
 async function invoke({ name, arguments: args, _meta: metadata }) {
-  if (!tools.some((tool) => tool.name === name))
+  name = conversationToolName(name);
+  if (
+    !tools.some((tool) => tool.name === name) &&
+    !(name === legacyDelegationToolName && !referenceOnly)
+  )
     throw new Error("未知会话工具。");
   // Codex app-server sets _meta.threadId independently from the model arguments.
   if (typeof metadata?.threadId !== "string" || !metadata.threadId)

@@ -1,3 +1,4 @@
+import { conversationServerNames, isConversationServer } from "./names.mjs";
 import { decodeAddress, externalId, sameAddress } from "./address.mjs";
 import { renderPrompt, readPromptSections } from "../prompts.mjs";
 import { contextMetrics } from "../../../shared/delegation-context.mjs";
@@ -135,7 +136,9 @@ export function conversationMessageItem(item, text, { serverName, source }) {
     }
   }
   if (
-    text !== formatConversationMessage(envelope, serverName) &&
+    !(
+      isConversationServer(serverName) ? conversationServerNames : [serverName]
+    ).some((name) => text === formatConversationMessage(envelope, name)) &&
     text !== formatLegacyConversationMessage(envelope)
   )
     return item;
@@ -151,6 +154,7 @@ export function conversationMessageItem(item, text, { serverName, source }) {
 }
 
 export function matchesConversationMessage(text, envelope) {
+  if (envelope.serializedText) return text === envelope.serializedText;
   if (typeof text !== "string") return false;
   const prefix = envelope.delegation
     ? delegationResultPrefix(envelope)
@@ -187,6 +191,7 @@ export function formatLegacyConversationMessage(envelope) {
 }
 
 export function formatConversationMessage(envelope, serverName) {
+  if (envelope.serializedText) return envelope.serializedText;
   if (envelope.delegation)
     return (
       delegationResultPrefix(envelope) + delegationResult + "\n" + envelope.body

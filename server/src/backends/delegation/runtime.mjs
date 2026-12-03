@@ -12,6 +12,7 @@ import { createExecutors, executorLabel } from "./executors.mjs";
 import { readDelegationStep } from "./step-details.mjs";
 import { createDelegationExecution } from "./delegation-execution.mjs";
 import { createDelegationBackgroundTasks } from "./background-tasks.mjs";
+import { createDelegationDecisions } from "./decisions.mjs";
 
 export function createDelegationRuntime({
   store,
@@ -21,6 +22,7 @@ export function createDelegationRuntime({
   deliver,
   validateParent,
   changed,
+  observeTask,
   resourceThreadId = (_task, id) => id,
 }) {
   let timer;
@@ -38,6 +40,13 @@ export function createDelegationRuntime({
     wake,
     syncRequests,
     resolveRequest,
+  });
+  const decisions = createDelegationDecisions({
+    store,
+    executor,
+    changed,
+    resolved: resolveRequest,
+    wake,
   });
 
   function taskItem(task) {
@@ -68,6 +77,7 @@ export function createDelegationRuntime({
   }
 
   function publish(task) {
+    Promise.resolve(observeTask?.(task)).catch(console.error);
     changed?.();
     emit({
       method: "item/completed",
@@ -98,7 +108,7 @@ export function createDelegationRuntime({
       params: { threadId, requestId },
     });
   }
-  async function recordRequest(task, event) {
+  async function recordRequest(task, event, entry) {
     const step = task.steps.at(-1);
     const belongs = ({ turnId, turnIds }) =>
       event.params?.turnId &&
@@ -115,7 +125,12 @@ export function createDelegationRuntime({
           String(task.request?.native.id) === String(event.id)
         )
           return false;
-        task.request = { localId, native: event };
+        task.request = {
+          localId,
+          native: event,
+          runtimeId: entry.runtimeId,
+          connectionKey: entry.connectionKey,
+        };
         task.status = "waiting";
       },
     );
@@ -128,7 +143,7 @@ export function createDelegationRuntime({
         event.params?.threadId === task.executor.threadId &&
         requestActivity(event.method, event.params)
       )
-        await recordRequest(task, event);
+        await recordRequest(task, event, entry);
   }
   async function onEvent(entry, event) {
     if (stopped) return;
@@ -165,27 +180,10 @@ export function createDelegationRuntime({
       message.params.threadId = resourceThreadId(task, message.params.threadId);
       emit(message);
     }
-    if (request) await recordRequest(task, event);
+    if (request) await recordRequest(task, event, entry);
+    if (event.method === "turn/completed" && event.params.turn)
+      await decisions.onCompletion(task, event.params.turn);
     if (reconcile) wake();
-  }
-
-  async function respond({ id, threadId, result, error }) {
-    const task = Object.values((await store.read()).tasks).find(
-      (task) => task.request?.localId === id,
-    );
-    if (!task || (threadId && task.parentId !== threadId))
-      throw new Error("委派审批已结束或会话不匹配");
-    const entry = await executor.resolve(task);
-    if ((await store.read()).tasks[task.id]?.request?.localId !== id)
-      throw new Error("委派审批已结束");
-    await executor.respond(entry, task.request.native, result, error);
-    await runner.changeStep(task.id, task.steps.at(-1).id, (task) => {
-      if (task.request?.localId !== id) return false;
-      task.request = null;
-      if (task.status === "waiting") task.status = "running";
-    });
-    resolveRequest(task.parentId, id);
-    wake();
   }
 
   async function scan() {
@@ -193,6 +191,8 @@ export function createDelegationRuntime({
     if (stopped) return;
     const state = await store.read();
     runner.scan(state.tasks);
+    for (const task of Object.values(state.tasks))
+      if (task.decisions) decisions.recover(task).catch(console.error);
     for (const notice of Object.values(state.notices))
       if (
         ["queued", "submitting"].includes(notice.status) &&
@@ -216,7 +216,7 @@ export function createDelegationRuntime({
     wake,
     resolveRequest,
     project: taskItem,
-    respond,
+    respond: decisions.respond,
     cancel: runner.cancel,
     readStep: (parent, input) =>
       readDelegationStep(store, executor, parent, input),

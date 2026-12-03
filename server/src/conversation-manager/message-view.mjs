@@ -12,6 +12,8 @@ export function threadInfo(thread, { runtimeId, threadId }) {
 }
 
 function publicThread(thread) {
+  if (!thread?.runtimeId || !thread.threadId)
+    return { threadId: null, title: thread?.title || "执行服务", cwd: "" };
   const { title, cwd } = threadInfo(thread, thread);
   return { threadId: externalId(thread), title, cwd };
 }
@@ -26,6 +28,7 @@ export function messageView({
   acceptedAt,
   status,
   receipt,
+  dimensions,
 }) {
   return {
     messageId: id,
@@ -37,5 +40,6 @@ export function messageView({
     acceptedAt,
     status: publicStatus(status),
     receipt,
+    ...(dimensions && { dimensions }),
   };
 }

@@ -82,6 +82,9 @@ export function createBackendManager({
     changed: emitState,
     backendEntry: (id) => instances.get(id),
     modes: delegationModes,
+    recordExchange: conversations?.recordExecutionExchange,
+    observeExchange: conversations?.observeExecutionExchange,
+    deliverExchange: conversations?.deliverExchange,
   });
   const { projectResult, projectNotification } = createBackendProjection({
     config,
@@ -218,6 +221,7 @@ export function createBackendManager({
         broadcast(message) {
           if (instances.get(backend.id) !== entry || closed) return;
           if (message.method === "lan/state") {
+            conversations?.connectionState?.(backend, message.params.ready);
             if (entry.adapter?.ready) entry.error = null;
             usageReconciliation.start(entry);
             return emitState();
@@ -469,9 +473,9 @@ export function createBackendManager({
         },
       };
     },
-    close() {
+    async close() {
       closed = true;
-      delegation.close();
+      await delegation.close();
       usageReconciliation.stop();
       cli.close?.();
       workspace.close();

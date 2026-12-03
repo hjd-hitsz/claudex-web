@@ -52,11 +52,24 @@ function close(server) {
 export function createConversationGateway(configDir, getKey, invoke) {
   const directory = join(tmpdir(), `claudex-chat-${process.getuid?.()}`);
   let socketPath;
+  let draining = false;
+  const requests = new Set();
   const lease = createLease((socket) => socket.destroy());
   const tokenFor = (runtimeId, secret = getKey()) =>
     createHmac("sha256", secret).update(runtimeId).digest("base64url");
   const limit = 512 * 1024;
   const server = createServer(async (request, response) => {
+    if (draining) return json(response, 503, { error: "会话管理器正在停止" });
+    const finished = Promise.withResolvers();
+    requests.add(finished.promise);
+    response.once("finish", () => {
+      requests.delete(finished.promise);
+      finished.resolve();
+    });
+    response.once("close", () => {
+      // The operation may outlive its socket; release it only after invocation.
+      if (!request.complete) finished.resolve();
+    });
     const runtimeId = request.headers["x-claudex-runtime"];
     const supplied = Buffer.from(request.headers.authorization || "");
     if (request.method !== "POST" || request.url !== "/conversation-tool")
@@ -93,6 +106,9 @@ export function createConversationGateway(configDir, getKey, invoke) {
       });
     } catch (error) {
       json(response, 400, { error: error.message });
+    } finally {
+      requests.delete(finished.promise);
+      finished.resolve();
     }
   });
   server.requestTimeout = 30000;
@@ -117,7 +133,12 @@ export function createConversationGateway(configDir, getKey, invoke) {
       await listen(server, socketPath);
       await chmod(socketPath, 0o600);
     },
+    async drain() {
+      draining = true;
+      await Promise.allSettled(requests);
+    },
     async close() {
+      draining = true;
       try {
         const closing = close(server);
         server.closeAllConnections();

@@ -7,10 +7,12 @@ export const delegationStatePaths = (configDirectory) => [
   join(configDirectory, "delegation", "state.json"),
 ];
 
-export function createDelegatedThreadIndex(configDirectory) {
+export function createDelegatedThreadIndex(configDirectory, ledgerPath) {
   const readers = delegationStatePaths(configDirectory).map((path) =>
-    indexExecutorThreads(path, ({ target, executor }) =>
-      resourceId(target, executor?.threadId),
+    indexExecutorThreads(
+      path,
+      ({ target, executor }) => resourceId(target, executor?.threadId),
+      { ledgerPath },
     ),
   );
   return async (page) => {

@@ -47,6 +47,7 @@ async function dispatch(socket, method, params) {
     const state = await service.state();
     state.params.pid = process.pid;
     state.params.conversationProtocol = 1;
+    state.params.exchangeProtocol = 2;
     return state;
   }
   if (method === "mcp/ready") return service.execution.mcpReady(params);
@@ -144,7 +145,7 @@ await chmod(path, 0o600);
 started(service.connect());
 
 async function shutdown() {
-  service.close();
+  await service.close();
   for (const socket of clients) socket.end();
   await new Promise((resolve) => listener.close(resolve));
 }

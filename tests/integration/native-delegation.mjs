@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createBackendConfiguration } from "../../server/src/backends/configuration.mjs";
 import { createBackendManager } from "../../server/src/backends/manager.mjs";
 import { createConversationManager } from "../../server/src/conversation-manager/manager.mjs";
+import { openExchangeMessageStore } from "../../server/src/exchange/message-store.mjs";
 import { createDelegationActivity } from "../../server/src/backends/delegation/activity.mjs";
 import { messagesServer } from "../helpers/claude-messages-server.mjs";
 import { shutdownBrowserClaudeWorker } from "../helpers/claude-worker-cleanup.mjs";
@@ -112,7 +113,7 @@ process.env.PATH = bin + ":" + process.env.PATH;
 process.env.XDG_RUNTIME_DIR = root;
 delete process.env.ANTHROPIC_AUTH_TOKEN;
 process.env.ANTHROPIC_API_KEY = "fixture";
-const toolName = "mcp__claudex_conversation__delegate_task";
+const toolName = "mcp__claudex_conversation__ask_codex";
 const stepTool = "read_delegation_step";
 const claudeStepTool = "mcp__claudex_conversation__" + stepTool;
 const codexModel = "gpt-5.4";
@@ -259,7 +260,7 @@ const codex = createServer(async (request, response) => {
     );
     if (returned) scopeProof.codex = returned.output;
     else {
-      const tool = tools.find(({ name }) => name === "delegate_task");
+      const tool = tools.find(({ name }) => name === "ask_claude");
       assert(tool);
       call = {
         type: "function_call",
@@ -274,7 +275,7 @@ const codex = createServer(async (request, response) => {
     (prompt.includes(standardPrompt) && !prompt.includes(directPrompt))
   ) {
     proof.codex[prompt.includes(offPrompt) ? "off" : "standard"] =
-      !tools.some(({ name }) => name === "delegate_task") &&
+      !tools.some(({ name }) => name === "ask_claude") &&
       (prompt.includes(offPrompt)
         ? JSON.stringify(collaboration).includes(
             "You are now in Default mode",
@@ -341,7 +342,7 @@ const codex = createServer(async (request, response) => {
   } else if (prompt.includes(directPrompt) && !prompt.includes(source.codex)) {
     proof.codex.direct =
       JSON.stringify(collaboration).includes(longCodexRole) &&
-      tools.some(({ name }) => name === "delegate_task") &&
+      tools.some(({ name }) => name === "ask_claude") &&
       tools.some(({ name }) => name === "exec_command") &&
       !body.input.some(
         ({ role, content }) =>
@@ -352,7 +353,7 @@ const codex = createServer(async (request, response) => {
     prompt.includes(source.codex) &&
     !prompt.includes("delegate-retry-codex")
   ) {
-    const tool = tools.find(({ name }) => name === "delegate_task");
+    const tool = tools.find(({ name }) => name === "ask_claude");
     assert(tool);
     assert.equal("token" in tool.parameters.properties, false);
     proof.codex.source =
@@ -693,6 +694,7 @@ let conversations;
 async function start() {
   conversations = createConversationManager({
     configDir: root,
+    storeFactory: openExchangeMessageStore,
     readRuntime: () => manager.state().params,
     readDelegations: createDelegationActivity(root, () => false),
   });

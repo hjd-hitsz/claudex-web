@@ -43,6 +43,7 @@ export function createBackgroundService(config) {
     const binding =
       JSON.stringify({
         paths: delegationStatePaths(config.configDir),
+        ledgerPath: config.exchangeLedgerPath,
         modesPath: delegationModesPath(config.configDir),
         runtimeId: runtimeIdentity({
           id: "codex",

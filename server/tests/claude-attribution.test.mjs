@@ -8,7 +8,7 @@ import { createClaudeCatalogue } from "../src/backends/claude/catalogue.mjs";
 import { createExecutionSession } from "../src/backends/claude/execution-session.mjs";
 import {
   claudeConversationServerName,
-  delegationToolName,
+  claudeAskToolName,
 } from "../src/conversation-manager/tools.mjs";
 
 const cli = String.raw`
@@ -30,7 +30,7 @@ if (args[0] === "plugin") {
       name: ${JSON.stringify(claudeConversationServerName)},
       source: "sdk",
       status: "connected",
-      tools: [{ name: ${JSON.stringify(delegationToolName)} }],
+      tools: [{ name: ${JSON.stringify(claudeAskToolName)} }],
     }] },
   };
   require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {

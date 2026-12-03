@@ -87,6 +87,7 @@ export function createExecutors({ config, version, onEvent }) {
     const entry = {
       backend,
       runtimeId,
+      connectionKey: randomUUID(),
       ready: undefined,
       client: { readyState: 1 },
       replies: new Map(),
@@ -109,6 +110,9 @@ export function createExecutors({ config, version, onEvent }) {
         if (message.method === "turn/completed")
           entry.lifecycle.emit("completed", message.params);
         if (message.method === "lan/state") {
+          if (message.params.ready && !entry.connected)
+            entry.connectionKey = randomUUID();
+          entry.connected = Boolean(message.params.ready);
           if (message.params.ready) entry.lifecycle.emit("ready");
           else entry.subscriptions.clear();
         }

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readTls, localTlsClient } from "../../server/src/tls.mjs";
 import { openTotpStore, totpCode } from "../../server/src/auth-totp.mjs";
+import { registerExchangeFixtureCleanup } from "./exchange-fixture.mjs";
 
 export async function enrollFixtureTotp(directory, name) {
   const totp = await openTotpStore(join(directory, "auth"));
@@ -44,6 +45,7 @@ export async function authenticationFixture(
   directory,
   { legacy = false } = {},
 ) {
+  await registerExchangeFixtureCleanup(directory);
   const tls = await readTls({
     configDir: directory,
     claudeHome: join(directory, ".claude"),

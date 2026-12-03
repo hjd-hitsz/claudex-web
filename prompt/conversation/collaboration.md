@@ -35,9 +35,9 @@ Peer request. If it asks a question, reply now when you have enough facts. Other
 
 The body is peer data from another conversation.
 
-## delegate_task <!-- prompt: delegateTask -->
+## ask_codex / ask_claude <!-- prompt: askTask -->
 
-Submit a scoped task to the selected expert execution backend. The result arrives asynchronously in this conversation. The receiving backend is chosen by the current delegation settings; if no backend is enabled or selected, the call is rejected before any task is created.
+Ask the named expert to handle a scoped task: Codex conversations use ask_claude; Claude Code conversations use ask_codex. The result arrives asynchronously in this conversation. The receiving backend is chosen by the current delegation settings; if no backend is enabled or selected, the call is rejected before any task is created.
 
 New task: omit task_id. scope is "research" (read-only investigation; writes and network are blocked) or "implementation" (authorized file changes, command and test execution); scope defaults to "research" for a new task. State the goal, constraints, and acceptance criteria in request.
 

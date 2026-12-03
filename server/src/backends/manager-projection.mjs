@@ -8,7 +8,10 @@ export function createBackendProjection({
   modeRequests,
   conversations,
 }) {
-  const hideDelegatedThreads = createDelegatedThreadIndex(config.configDir);
+  const hideDelegatedThreads = createDelegatedThreadIndex(
+    config.configDir,
+    config.exchangeLedgerPath,
+  );
   async function projectResult(
     entry,
     result,

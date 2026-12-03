@@ -1,11 +1,28 @@
 import { join } from "node:path";
 import { createStorage } from "../storage.mjs";
+import { createExchangeRuntimeStorage } from "../../exchange/runtime-storage.mjs";
+import { runtimeIdentity } from "../../conversation-manager/address.mjs";
 
 export const nowSeconds = () => Date.now() / 1000;
 export const agySessionStatePath = (directory) => join(directory, "state.json");
 
-export function createAgyStore(directory) {
-  const storage = createStorage(agySessionStatePath(directory), {
+export const createConfiguredAgyStore = (backend, config) =>
+  createAgyStore(backend.stateDir, {
+    ledgerPath: config.exchangeLedgerPath,
+    backend,
+  });
+
+export function createAgyStore(directory, exchange) {
+  const storage = (
+    exchange?.ledgerPath
+      ? (path, data) =>
+          createExchangeRuntimeStorage(path, data, {
+            ...exchange,
+            runtimeId: exchange.runtimeId ?? runtimeIdentity(exchange.backend),
+            format: "agy_json",
+          })
+      : createStorage
+  )(agySessionStatePath(directory), {
     sessions: {},
     tasks: {},
     receipts: {},

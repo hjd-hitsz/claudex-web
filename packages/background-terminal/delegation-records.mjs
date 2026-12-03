@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { codexSecretaryStatus } from "./secretary-history-policy.mjs";
+import { readExecutionDocument } from "./delegation-documents.mjs";
 
 export const delegationRecordsPath = (directory) =>
   join(directory, "delegation-records.json");
@@ -34,21 +35,25 @@ function threadKey(threadId) {
   return /^[0-9a-f]{32}$/.test(uuid) ? uuid : threadId;
 }
 
-export function indexExecutorThreads(path, identify) {
+export function indexExecutorThreads(path, identify, { ledgerPath } = {}) {
   let revision;
   let ids = new Set();
   return async () => {
+    const document = await readExecutionDocument(ledgerPath, path);
     let file;
     try {
-      file = await stat(path, { bigint: true });
+      if (!document) file = await stat(path, { bigint: true });
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
       revision = undefined;
       return new Set();
     }
-    const next = `${file.dev}:${file.ino}:${file.mtimeNs}`;
+    const next = document
+      ? "document:" + document.revision
+      : `${file.dev}:${file.ino}:${file.mtimeNs}`;
     if (revision !== next) {
-      const { tasks } = JSON.parse(await readFile(path, "utf8"));
+      const { tasks } =
+        document?.data ?? JSON.parse(await readFile(path, "utf8"));
       ids = new Set(
         Object.values(tasks || {})
           .map(identify)
@@ -60,15 +65,18 @@ export function indexExecutorThreads(path, identify) {
   };
 }
 
-export function createResearchThreadLookup({ paths, runtimeId }) {
+export function createResearchThreadLookup({ paths, runtimeId, ledgerPath }) {
   const readers = paths.map((path) =>
-    indexExecutorThreads(path, ({ target, scope, executor }) =>
-      target === "codex" &&
-      scope === "research" &&
-      executor?.runtimeId === runtimeId &&
-      typeof executor?.threadId === "string"
-        ? threadKey(executor.threadId)
-        : undefined,
+    indexExecutorThreads(
+      path,
+      ({ target, scope, executor }) =>
+        target === "codex" &&
+        scope === "research" &&
+        executor?.runtimeId === runtimeId &&
+        typeof executor?.threadId === "string"
+          ? threadKey(executor.threadId)
+          : undefined,
+      { ledgerPath },
     ),
   );
   return async (threadId) => {

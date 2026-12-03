@@ -393,7 +393,7 @@ npm run service:install
 npm run service:status
 ```
 
-安装脚本创建用户级 `claudex-web.service`，直接运行当前项目中的桥接服务。已有 `codex-app-server.service` 保留代理、环境和启动设置；缺失时创建后端服务。被覆盖的网页服务配置备份到用户状态目录下的 `claudex-web/service-backups`。
+安装脚本创建用户级 `claudex-web.service`，运行网页桥接客户端。首次连接按配置目录启动独立 `claudex-exchange-<摘要>.service`，由该服务持有后端、账本和调度；Web 重启连接相同服务。无 systemd 用户管理器时使用普通脱离进程，功能与恢复边界相同。私有选项和日志位于 `<configDir>/exchange-service/`，包含运行环境，按凭据保管。已有 `codex-app-server.service` 保留代理、环境和启动设置；缺失时创建后端服务。被覆盖的网页服务配置备份到用户状态目录下的 `claudex-web/service-backups`。
 
 每次交付先核对 `systemctl --user show claudex-web.service -p WorkingDirectory -p ExecStart -p DropInPaths` 指向本次使用的源码和构建。当工作区切换时，同步检查覆盖配置，保留服务环境和配置目录。构建后通过以下命令等待任务与上下文整理结束，再更新持久服务：
 
@@ -407,7 +407,7 @@ npm run service:restart-when-idle
 
 源码部署与全局安装使用相同服务名，同一用户使用一套部署。从源码切换到全局包时，将项目 `.env` 中需要保留的配置迁移到用户配置目录，再按[发行包安装说明](deployment.md#安装发行包)更新服务。
 
-重启后核对主进程 PID、启动时间、`/healthz` 的构建标识和实际前端资源，刷新浏览器即可调试。增加按需加载模块时，同时验证生产资源路由与发行包内的 JavaScript、CSS 分块。
+重启后核对 Web 与 Exchange 进程 PID、启动时间、`/healthz` 构建标识和实际 `/app.js` 摘要。Exchange 代码或配置更新时客户端请求空闲替换，原生工作进行中保留当前服务并记录等待原因。网页退出测试另外核对执行服务 PID 和原生结果回投。增加按需加载模块时，同时验证生产资源路由与发行包内的 JavaScript、CSS 分块。
 
 ## 打包与发布
 

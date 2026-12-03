@@ -727,7 +727,7 @@ test("Antigravity 自动同意原生工具请求，优先选择允许一次", ()
     optionId: "once",
   });
   assert.deepEqual(
-    reply({ kind: "execute", name: "mcp_claudex_delegation_ask_codex" }),
+    reply({ kind: "execute", name: "mcp_claudex_conversation_ask_codex" }),
     {
       outcome: "selected",
       optionId: "once",

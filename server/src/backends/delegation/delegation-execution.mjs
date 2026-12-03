@@ -69,6 +69,8 @@ export function createDelegationExecution({
         if (current.status !== "accepted") return false;
         current.status = "starting";
         step.submittedAt = Date.now();
+        step.connectionKey = entry.connectionKey;
+        step.runtimeId = entry.runtimeId;
       });
       if (!sending) return;
       if ((await readTask()).steps.at(-1).id !== step.id) return;

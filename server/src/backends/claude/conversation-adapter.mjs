@@ -179,7 +179,7 @@ export function claudeConversationAdapter({
       if (s?.peerInputs?.[envelope.id]) return reconcile(envelope);
       if (!managed(s))
         return deliveryState(
-          "failed",
+          envelope.deliveryPolicy?.persistentTracking ? "deferred" : "failed",
           "目标会话已关闭或不属于 Claudex 执行服务。",
         );
       const peer = { id: envelope.id, from: envelope.from };

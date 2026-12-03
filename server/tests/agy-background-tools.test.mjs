@@ -175,7 +175,7 @@ test("agy 列表独立读取，委派 MCP 状态按 ACP 会话隔离", async () 
     status: "empty",
   });
   const live = {
-    name: "claudex_delegation",
+    name: "claudex_conversation",
     status: "connected",
     tools: { read_delegation_step: {} },
   };

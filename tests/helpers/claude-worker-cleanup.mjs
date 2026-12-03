@@ -9,6 +9,7 @@ export async function shutdownBrowserClaudeWorker(config, unblock = []) {
   const client = createClaudeWorkerAdapter({
     backend,
     config,
+    allowUpgrade: false,
     send() {},
     broadcast() {},
   });
@@ -36,7 +37,15 @@ export async function shutdownBrowserClaudeWorker(config, unblock = []) {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     const pid = client.workerPid;
-    await client.shutdown();
+    for (;;) {
+      try {
+        await client.shutdown();
+        break;
+      } catch (error) {
+        if (error.code !== "EWORKERBUSY" || Date.now() >= deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
     while (pid) {
       try {
         process.kill(pid, 0);

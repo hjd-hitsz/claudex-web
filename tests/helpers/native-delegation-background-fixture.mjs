@@ -93,9 +93,9 @@ export async function createNativeDelegationModels(evidence) {
       const letter = ["A", "B"].find(
         (letter) => !history.includes("delegate-sidebar-" + letter),
       );
-      if (letter && tools.some(({ name }) => name === "delegate_task"))
+      if (letter && tools.some(({ name }) => name === "ask_claude"))
         item = call(
-          "delegate_task",
+          "ask_claude",
           "delegate-sidebar-" + letter,
           delegationInput(letter),
         );
@@ -177,7 +177,7 @@ export async function createNativeDelegationModels(evidence) {
         subagent_type: "general-purpose",
         prompt: "SIDEBAR_CHILD_" + target.letter,
       });
-    const name = "mcp__claudex_conversation__delegate_task";
+    const name = "mcp__claudex_conversation__ask_codex";
     if (!target && prompt.includes(sourceMarker) && tools.has(name)) {
       const letter = ["A", "B"].find(
         (letter) => !history.includes("toolu_sidebar_delegate_" + letter),

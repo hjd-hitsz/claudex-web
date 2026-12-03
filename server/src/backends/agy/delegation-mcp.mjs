@@ -1,3 +1,4 @@
+import { conversationToolName } from "../../conversation-manager/names.mjs";
 import { readPromptSections } from "../../prompts.mjs";
 import { createInterface } from "node:readline";
 import {
@@ -82,7 +83,7 @@ createInterface({ input: process.stdin })
             instructions: conversationCollaborationInstructions(
               agyConversationServerName,
             ),
-            serverInfo: { name: "claudex-delegation", version: "1" },
+            serverInfo: { name: agyConversationServerName, version: "1" },
           },
         });
       if (method === "tools/list") {
@@ -94,7 +95,7 @@ createInterface({ input: process.stdin })
       if (method === "tools/call") {
         const result = await connection.call("mcp/call", {
           token,
-          tool: params.name,
+          tool: conversationToolName(params.name),
           input: params.arguments,
         });
         return reply({

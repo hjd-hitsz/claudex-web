@@ -67,7 +67,7 @@ type CodexAdapterOptions = {
     url: string;
     dataDir: string;
   };
-  config: ReturnType<typeof readConfig>;
+  config: ReturnType<typeof readConfig> & { exchangeLedgerPath?: string };
   version: { displayVersion: string };
   send: (client: CodexClient, message: RpcMessage) => void;
   broadcast: (message: RpcMessage) => void;
@@ -98,6 +98,7 @@ export function createCodexAdapter({
   config = { ...config, upstreamUrl: backend.url, codexHome: backend.dataDir };
   const isResearchThread = createResearchThreadLookup({
     paths: delegationStatePaths(config.configDir),
+    ledgerPath: config.exchangeLedgerPath,
     runtimeId: runtimeIdentity(backend),
   });
   const researchThreads = new Set<string>();
