@@ -17,7 +17,8 @@ flowchart TD
 
     subgraph CoreServer ["服务端核心 (Server Core)"]
         Router["协议路由与资源调度 (Router)"]
-        ConvMgr["通用会话管理器 (Conversation Manager)"]
+        Exchange["独立 Exchange 服务：受理、执行、交互、交付"]
+        ConvMgr["会话目录与兼容视图 (Conversation Manager)"]
         WorkspaceSvc["宿主工作区服务：文件、内容搜索、网页交互终端 (PTY)"]
     end
 
@@ -36,7 +37,8 @@ flowchart TD
     UI <--> State
     State <-->|WebSocket / LAN RPC| Router
     Router --> WorkspaceSvc
-    Router <--> ConvMgr
+    Router <-->|Unix IPC| Exchange
+    Exchange <--> ConvMgr
     ConvMgr <--> CodexAdapter
     ConvMgr <--> ClaudeAdapter
     ConvMgr <--> AgyAdapter
@@ -49,12 +51,14 @@ flowchart TD
 
 - **服务端核心路由与标识映射**：负责管理全局连接与资源标识转换。默认 Codex 保留原生 ID，其他后端统一投影为 `backend:<后端ID>:<原生ID>`，屏蔽各原生 ID 的命名冲突与协议差异。
 - **宿主工作区服务 (`server/src/workspace/service.mjs`)**：统一提供本地文件操作、基于 `rg --fixed-strings` 的代码片段内容精准匹配（`codeLine`）、文件名模糊搜索（`fuzzyFileSearch`），以及由 `node-pty` 持有的网页交互终端。
-- **通用会话管理器 (`server/src/conversation-manager/`)**：作为所有会话活跃状态与跨会话协作事实的全局单一事实源（Single Source of Truth），统一汇聚轮次生成状态与后台终端状态。
+- **通用会话管理器 (`server/src/conversation-manager/`)**：提供目录、入口规范化和兼容查询，按 Exchange 四维事实及原生轮次、后台终端事实生成活动投影。
 - **后端适配层 (`server/src/backends/`)**：实现标准化的适配器接口，吸收不同运行时的进程生命周期、认证环境与原生协议。
 
 ---
 
 ## 2. 后端适配器通用契约 (Backend Adapter Contract)
+
+生产后端组装与执行驱动运行于独立 Exchange 服务，网页桥接通过私有 IPC 访问。Claude 与 agy Worker 分别持有 SDK 与 ACP 进程；网页退出释放客户端连接，服务继续执行和交付。
 
 所有后端适配器均在 `server/src/backends/manager.mjs` 中通过工厂组装，满足统一的服务端契约方法：
 
@@ -135,21 +139,21 @@ Codex 会话发布 `ask_claude`，Claude Code 会话发布 `ask_codex`，参数�
 
 原会话与委派主会话采用同一请求分类。模型提问和普通 MCP elicitation 进入 `waitingForInput`，命令、文件、额外权限和明确标记为工具审批的请求进入 `waitingForApproval`。Codex 桥接声明 `openai/standard-form-input`，由原生运行时决定是否上报表单或 URL 请求。`approvalPolicy: "never"` 允许向符合条件的用户根会话下发表单，URL 请求仍受原生审批策略控制。
 
-Codex 通过 `thread/loaded/list`、`thread/backgroundTerminals/list` 和 `thread/read` 组合原生会话及子会话元数据，通过 `thread/goal/get` 和 `thread/queue/list` 查询已加载、已发现或收到原生状态事件的会话。后台任务服务按落盘任务记录反查所属 `threadId`，向实际任务服务核实进程状态，再读取已卸载会话的元数据。委派投影按原生运行时和主会话 ID 索引持久化 `tasks` 与 `notices`，执行结果回投进入 `queued` 或 `submitting` 时继续保持活跃，直到回投结算。
+Codex 通过 `thread/loaded/list`、`thread/backgroundTerminals/list` 和 `thread/read` 组合原生会话及子会话元数据，通过 `thread/goal/get` 和 `thread/queue/list` 查询已加载、已发现或收到原生状态事件的会话。后台任务服务按落盘任务记录反查所属 `threadId`，向实际任务服务核实进程状态，再读取已卸载会话的元数据。委派活动按 Exchange Task 关系与 ExecutionWork、Delivery 事实生成，执行结束后的未决回投继续保持活跃，直到交付结算。
 
-Claude Worker 提供运行中轮次、权限和输入等待、持久化输入队列、目标、整理、文件撤销和后台任务状态。Antigravity Worker 提供 ACP 轮次、显式启动新轮次时的待提交输入、问题与整理事实，管理器从秘书状态文件读取持久化委派。网页交互终端按工作目录和终端进程 ID 寻址，独立于以会话 ID 挂载的后台工作。
+Claude Worker 提供运行中轮次、权限和输入等待、持久化输入队列、目标、整理、文件撤销和后台任务状态。Antigravity Worker 提供 ACP 轮次、显式启动新轮次时的待提交输入、问题与整理事实，管理器从 Exchange 四维事实读取委派活动。网页交互终端按工作目录和终端进程 ID 寻址，独立于以会话 ID 挂载的后台工作。
 
 网页通过 `lan/conversations/activity` 获取已启用后端的活动快照。`list_active_threads` 使用同一活动投影，按完整地址排除调用会话。工作区范围使用归组目录和原生项目归属，全局范围遍历所有已启用运行时。查询返回具有明确活动事实的会话，部分运行时或记录无法观察时返回 `complete: false`。
 
 规范地址为 `conversation:<runtimeId>:<base64urlThreadId>`。运行时身份由后端类型、配置地址和数据目录确定。旧版 `backend:` 地址与网页的裸 Codex ID 经当前运行时目录解析。目录同时记录会话的活动、可读取性、归档与投递能力，归档会话可通过侧栏和已知地址读取历史。
 
-### 3.2 跨会话协作与通信账本 (`store.mjs` & `manager.mjs`)
+### 3.2 跨会话协作与 Exchange 账本
 
 生产跨会话请求由独立 Exchange 服务受理，账本为 `<configDir>/conversation-manager/exchange.sqlite`。旧 `messages.sqlite` 以只读连接导入影子库并对账，源文件保留为迁移快照。具体实体与转换以 [Exchange 契约](exchange.md)为准。
 
 - **身份与去重**：请求别名包含运行时、会话绑定、命名空间和请求键。连接代次围住异步提交及回执；后端替换保留原实例的等待义务。
 - **回复与结案**：`expectReply` 建立独立的 Interaction 等待。收到关联回复后解决，发起方可用 `stop_waiting` 结束等待。发起方用 `stop_tracking` 显式结案 Delivery，保留既有提交及后续迟到证据。
-- **交付与恢复**：提交前耐久登记尝试，再调用原生适配器；响应不明进入 `reconcile_pending`。原生证实未提交后才能重试。归档、离线和不可写统一 `waiting`，恢复后继续。旧 API 的 status 是兼容投影，权威状态为 Delivery 等四维 phase。
+- **交付与恢复**：提交前耐久登记尝试，再调用原生适配器；响应不明进入 `reconcile_pending`。原生证实未提交后才能重试。归档、离线和不可写统一 `waiting`，恢复后继续。等待和核对保留至得到原生证据或发起方显式结案；分页大小与重试间隔分别控制资源使用和调度，不按次数或时长终结交付。旧 API 的 status 是兼容投影，权威状态为 Delivery 等四维 phase。
 - **原生投递适配**：Codex 使用结构化 `toolOutput` 并分页核对原生历史；Claude Code 以消息 UUID 核对 Worker 队列和 SDK 用户输入；Antigravity 通过 ACP 提交并核对完整信封。消息和委派结果由同一交付引擎调用这些适配器。格式识别归展示与入口层，归档和重试策略按交付契约判断。
 - **会话视图**：后台终端回执、委派结果和会话来信的摘要卡片在标题上方显示来源图标和中文标签，可访问名称包含来源，状态行保留各自的状态与编号。卡片沿内容列右对齐，宽度取可用列宽的 56%，在 352 至 640 px 之间取值，窄于 352 px 时占满可用列宽。收起时标题最多两行，预览最多三行。各后端使用含版本、完整消息 UUID、回复关系和规范收发地址的信封。旧记录从原生来源、消息 UUID 或目标会话的轮次与条目回执恢复身份。来源可信且符合已知投递格式的请求或回复在工作过程上方显示为来信卡片，标题显示发送方，状态行显示请求或回复及消息编号，展开后在卡片宽度内按 Markdown 显示完整正文。卡片占用一个位置，原生条目仍可通过其标识追溯。来源和正文边界无法确认时保留原生条目显示。来源地址得到验证时，展开卡片可打开原会话。
 
@@ -248,11 +252,11 @@ ACP 能力缺口、桥接侧替代方案与原生切换条件见[Antigravity 能
   - 文件操作使用同卷重命名和私有恢复日志。网页状态保存成功后清理暂存，失败时回滚。Worker 重启按已保存的操作标识核对未完成日志。
 - **权限与审批自动处理**：
   - ACP 原生的 `session/request_permission` 权限请求优先选择 `allow_once`，次选 `allow_always`；
-  - 执行端的提问与审批通过独立事件流中继至主会话，由用户确认后回传；
+  - 执行端的提问与审批通过 Exchange 交互中继至主会话，用户决定耐久写入后登记答复尝试，再由所属适配器提交；重连复用原决定核对原生请求和轮次，交互取消与结案保留不可变快照，迟到回执追加证据；
 - **委派派单与证据调阅 (`claudex_conversation`)**：
   - 秘书端通过 MCP 工具 `ask_codex` / `ask_claude` 发起异步委派。生产协调器文档、执行事实和结果出站记录在 Exchange SQLite 的同一事务提交；旧 `delegation/state.json` 和 agy 状态保留为只读迁移来源。原生会话历史仍由各原生运行时持有；
-  - Codex 的 `research` 执行会话在创建和恢复时使用 `sandbox: "read-only"`，每次执行和后台完成续跑使用 `sandboxPolicy: { type: "readOnly", networkAccess: false }`。各入口使用 `approvalPolicy: "never"`。执行端可读取、搜索和运行只读命令，沙箱返回实际写入或联网错误。改动文件使用新建的 `implementation` 任务，其执行会话使用完全访问和无审批。
-  - 网页桥接以 Antigravity 和原生委派账本中的任务范围、Codex 运行时标识及执行线程 ID 确认归属。研究线程可在网页读取历史并按 ID 只读恢复，直接提交轮次、修改权限、分叉及以该线程执行命令由桥接拒绝。普通 Codex 对话和无所属会话的独立命令沿用既有权限。
+  - Codex 的 `research` 执行会话在创建和恢复时使用 `sandbox: "read-only"`，每次执行和后台完成续跑使用 `sandboxPolicy: { type: "readOnly", networkAccess: false }`。原生参数由 `目标能力 ∩ 会话策略 ∩ Task 约束 ∩ 入口注册项` 的持久快照统一编译，后台完成续跑使用同一编译器，模型和思考强度来自冻结的目标选择。各入口使用 `approvalPolicy: "never"`。执行端可读取、搜索和运行只读命令，沙箱返回实际写入或联网错误。改动文件使用新建的 `implementation` 任务，其执行会话使用完全访问和无审批。
+  - 网页桥接以 Exchange 当前运行文档中的任务范围、Codex 运行时标识及执行线程 ID 确认归属。研究线程可在网页读取历史并按 ID 只读恢复，直接提交轮次、修改权限、分叉及以该线程执行命令由桥接拒绝。普通 Codex 对话和无所属会话的独立命令沿用既有权限。
   - 委派的 `subAgentActivity` 投影在 `delegation.taskSummary` 携带首个步骤的可选任务标题，`prompt` 携带该步骤的派单正文。实时事件、Antigravity 历史和 Codex／Claude Code 的 `lan/delegation/tasks` 共用该投影。列表条目以委派任务为单位，续问沿用首个步骤的标题。
   - 执行端到达终态后，按已归属的原生轮次固化回投正文。派单轮答复在前，后台终端完成、软检查和其他原生续跑依次追加。每轮优先使用最终答复原文，其次使用本轮已有文字，空轮跳过。多段回投和完整过程正文共用续跑分段格式。单触发的标题包含任务名和 ID。多触发的标题显示完成、软检查或混合批次的项数，正文前按触发顺序列出每项任务名、任务 ID 和已有的运行 ID，混合批次逐项标注完成或软检查。单段回投保留答复原文。Codex 后台轮由原生触发与任务 ID 核对，Claude Code 使用原生任务通知及运行 ID。独立用户轮截断本步骤的收录，旧步骤的后台批次按既有归属排除。
   - 统一交付引擎在目标可写时调用所属适配器，回投任务和步骤标识、状态、固化的正文、上下文用量和实际执行错误。Codex 和 Claude Code 发起的委派使用同一结果载荷。无正文时发送状态和已有错误，用户主动停止对应 `stopped_by_user`。回执沿用实际提交的载荷，已投递记录保留原投递状态，旧账本沿用原步骤答复和结论。

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { openConversationStore } from "../src/conversation-manager/store.mjs";
+import { openConversationStore } from "../../tests/helpers/legacy-conversation-store.mjs";
 import { createConversationManager } from "../src/conversation-manager/manager.mjs";
 import { openExchangeMessageStore } from "../src/exchange/message-store.mjs";
 import { openExchangeLedger } from "../src/exchange/ledger.mjs";
@@ -169,6 +169,7 @@ test("native execution and results share a Task, repeated admission preserves po
     "fixture-model",
   );
   task.status = "completed";
+  ledger.projectExecution("source", task);
   await admission.result(
     {
       id: "native-result",

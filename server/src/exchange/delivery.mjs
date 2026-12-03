@@ -1,3 +1,4 @@
+import { deliveryAvailability } from "./policy.mjs";
 const terminal = new Set(["delivered", "failed", "closed_unresolved"]);
 
 // One pump per recipient serializes submissions; reconciliation always precedes retry.
@@ -10,6 +11,7 @@ export function createDeliveryEngine({
   retryMs = 5000,
 }) {
   const active = new Map();
+  const rescans = new Set();
   let timer;
   let stopped = false;
   async function deliver(exchange) {
@@ -52,21 +54,31 @@ export function createDeliveryEngine({
             : outcome.status === "failed"
               ? "failed"
               : "reconcile_pending";
-      ledger.observe(delivery.id, attempt, phase, outcome);
+      ledger.observe(delivery.id, attempt, phase, {
+        ...delivery.receipt,
+        ...outcome,
+        ...(outcome.status === "unknown" &&
+          delivery.receipt?.status === "queued" && { status: "queued" }),
+        ...(delivery.receipt?.evidence &&
+          outcome.evidence && {
+            evidence: { ...delivery.receipt.evidence, ...outcome.evidence },
+          }),
+      });
       return;
     }
     const target = await adapter.readThread(binding.threadId);
-    if (
-      !target ||
-      target.archived ||
-      target.canAcceptDirectInput === false ||
-      target.discoverable === false
-    ) {
+    if (!exchange.contract.policySnapshot && !(await authorize(exchange))) {
       ledger.transition(delivery.id, "waiting", {
-        reason: target?.archived
-          ? "Target is archived"
-          : "Target is not writable",
+        reason: "Awaiting native policy evidence",
       });
+      return;
+    }
+    const reason = deliveryAvailability(
+      ledger.get("exchange", exchange.id).contract.policySnapshot,
+      target,
+    );
+    if (reason) {
+      ledger.transition(delivery.id, "waiting", { reason });
       return;
     }
     if (delivery.phase === "waiting")
@@ -114,17 +126,28 @@ export function createDeliveryEngine({
       ({ to }) => to,
     );
     for (const [binding, exchanges] of groups) {
-      if (active.has(binding)) continue;
+      if (active.has(binding)) {
+        rescans.add(binding);
+        continue;
+      }
       const job = (async () => {
-        for (const exchange of exchanges) {
+        for (const exchange of exchanges.toSorted(
+          (a, b) => Number(!!b.replyTo) - Number(!!a.replyTo),
+        )) {
           if (stopped) break;
           await deliver(exchange);
           const phase = ledger.get("delivery", exchange.deliveryId).phase;
-          if (phase !== "delivered" && phase !== "failed") break;
+          if (phase === "waiting") break;
         }
       })()
         .catch(reportError)
-        .finally(() => active.delete(binding));
+        .finally(() => {
+          active.delete(binding);
+          if (rescans.delete(binding) && !stopped)
+            setImmediate(() => {
+              if (!stopped) pump().catch(reportError);
+            });
+        });
       active.set(binding, job);
     }
     await Promise.all(active.values());

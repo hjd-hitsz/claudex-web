@@ -1,3 +1,6 @@
+import { createExchangeRuntimeStorage } from "../src/exchange/runtime-storage.mjs";
+import { openExchangeLedger } from "../src/exchange/ledger.mjs";
+import { createDeliveryEngine } from "../src/exchange/delivery.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -27,7 +30,7 @@ import {
   delegationResults,
   saveDelegationResults,
 } from "../src/backends/delegation/delegation-results.mjs";
-import { createDelegationExecution } from "../src/backends/delegation/delegation-execution.mjs";
+import { createExecutionDriver } from "../src/exchange/execution-driver.mjs";
 import {
   delegationNotice,
   noticeMarker,
@@ -354,7 +357,7 @@ test("已排队和已经执行的委派均以用户主动停止状态回投", as
   const data = { tasks: {}, receipts: {}, notices: {} };
   const { task_id: id } = acceptDelegation(data, assignment);
   const task = data.tasks[id];
-  const runner = createDelegationExecution({
+  const runner = createExecutionDriver({
     store: {
       read: async () => data,
       change: async (change) => change(data),
@@ -426,7 +429,16 @@ test(
         sourceRuntime: runtimeIdentity(backend),
         target: "claude",
         status: "completed",
-        steps: [{ id: status, result: payload }],
+        scope: "research",
+        selection: {},
+        steps: [
+          {
+            id: status,
+            request: "historical fixture " + status,
+            requestId: status,
+            result: payload,
+          },
+        ],
       };
       notices[status + ":result"] = {
         id: status + ":result",
@@ -457,18 +469,29 @@ test(
         return { status: "queued" };
       },
     };
-    const runtime = createNativeDelegation({
-      config: { configDir, upstreamUrl: backend.url },
-      backendEntry: () => ({
-        backend,
-        adapter: { ready: true, conversationManager: delivery },
-      }),
-      changed() {},
+    const ledgerPath = join(
+      configDir,
+      "conversation-manager",
+      "exchange.sqlite",
+    );
+    await mkdir(directory);
+    const original = JSON.stringify({ tasks, notices, receipts: {} });
+    await writeFile(stateFile, original);
+    const storage = createExchangeRuntimeStorage(
+      stateFile,
+      {},
+      { ledgerPath, format: "native_json" },
+    );
+    await storage.read();
+    const ledger = await openExchangeLedger(ledgerPath);
+    const engine = createDeliveryEngine({
+      ledger,
+      adapterFor: () => delivery,
+      generationFor: () => "fixture-generation",
     });
     try {
-      await mkdir(directory);
-      await writeFile(stateFile, JSON.stringify({ tasks, notices }));
-      await runtime.start();
+      await engine.pump();
+      await engine.pump();
       assert.equal(
         await legacy.promise,
         JSON.stringify({ task_id: "submitting", ...payload }),
@@ -481,15 +504,11 @@ test(
       assert.equal(body.answer, payload.answer);
       assert.equal(body.stepId, "queued");
       assert.equal(body.evidence, undefined);
-      const saved = JSON.parse(await readFile(stateFile, "utf8"));
-      assert.deepEqual(saved.tasks.queued.steps[0].result, payload);
-      assert.deepEqual(saved.notices["queued:result"].payload, {
-        stepId: "queued",
-        status: body.status,
-        answer: body.answer,
-      });
+      assert.equal(await readFile(stateFile, "utf8"), original);
     } finally {
-      runtime.close();
+      await engine.close();
+      ledger.close();
+      await storage.close();
       await rm(configDir, { recursive: true, force: true });
     }
   },
@@ -546,7 +565,7 @@ test("启动中接受替换时复用迟到的原生会话回执，仅提交最�
     runtimeId: "runtime",
     subscriptions: new Set(),
   };
-  const runner = createDelegationExecution({
+  const runner = createExecutionDriver({
     store: {
       read: async () => structuredClone(data),
       change: async (update) => structuredClone(update(data)),

@@ -1,17 +1,14 @@
+import { openExchangeLedger } from "../src/exchange/ledger.mjs";
+import { executionPolicy } from "../src/exchange/policy.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createConversationManager } from "../src/conversation-manager/manager.mjs";
 import { runtimeIdentity } from "../src/conversation-manager/address.mjs";
-import {
-  createDelegationActivity,
-  nativeDelegationStatePath,
-} from "../src/backends/delegation/activity.mjs";
-import { agySessionStatePath } from "../src/backends/agy/session-store.mjs";
-import { writePrivateFile } from "../src/private-file.mjs";
+import { createDelegationActivity } from "../src/backends/delegation/activity.mjs";
 
 test("会话活动统一覆盖执行、维护、目标、进程、委派和协作", async (t) => {
   const configDir = await mkdtemp(join(tmpdir(), "claudex-liveness-"));
@@ -160,36 +157,47 @@ test("会话活动统一覆盖执行、维护、目标、进程、委派和协�
     native = [];
     await check();
   }
-  const nativePath = nativeDelegationStatePath(configDir);
-  const agyPath = agySessionStatePath(join(configDir, "backends", "agy"));
-  await Promise.all(
-    [nativePath, agyPath].map((path) =>
-      mkdir(dirname(path), { recursive: true }),
-    ),
+  const ledger = await openExchangeLedger(
+    join(configDir, "conversation-manager", "exchange.sqlite"),
   );
-  async function delegation(status, deliveryStatus, owner = sourceRuntime) {
-    const task = {
-      id: "task",
-      parentId: "parent",
-      sourceRuntime: owner,
-      status,
-      steps: [{ id: "step" }],
-    };
-    const notices = deliveryStatus
-      ? {
-          notice: {
-            taskId: "task",
-            stepId: "step",
-            kind: "result",
-            status: deliveryStatus,
-          },
-        }
-      : {};
-    await writePrivateFile(
-      nativePath,
-      JSON.stringify({ tasks: { task }, notices }),
+  t.after(() => ledger.close());
+  ledger.registerRuntime(backend);
+  let serial = 0;
+  const delegation = async (
+    status,
+    deliveryStatus,
+    owner = sourceRuntime,
+    threadId = "parent",
+  ) => {
+    for (const work of ledger.all("execution_work"))
+      ledger.observeLocalExecution(work.exchangeId, "completed");
+    for (const item of ledger.all("delivery"))
+      if (!["delivered", "failed", "closed_unresolved"].includes(item.phase))
+        ledger.transition(item.id, "closed_unresolved");
+    const address = { runtimeId: owner, threadId };
+    const exchange = ledger.admit({
+      from: address,
+      to: address,
+      namespace: "activity-fixture",
+      key: String(++serial),
+      body: "fixture work",
+      work: true,
+      layers: executionPolicy("research").layers,
+    });
+    ledger.observeLocalExecution(
+      exchange.id,
+      status === "waiting" ? "running" : status,
     );
-  }
+    if (deliveryStatus === "delivered") {
+      const attempt = ledger.claim(
+        exchange.deliveryId,
+        ledger.generation(owner, "fixture-" + serial),
+      );
+      ledger.observe(exchange.deliveryId, attempt, "delivered", {
+        source: "fixture",
+      });
+    }
+  };
   for (const status of ["accepted", "starting", "running", "waiting"])
     await delegation(status).then(() => check("delegating"));
   await delegation("running", null, "other-runtime");
@@ -204,25 +212,14 @@ test("会话活动统一覆盖执行、维护、目标、进程、委派和协�
   await check("running");
   runtime = {};
   await check();
-
-  const task = { id: "agy-task", parentId: "secretary", status: "running" };
-  await writeFile(
-    agyPath,
-    JSON.stringify({
-      tasks: { task },
-      notices: {},
-      sessions: { secretary: {} },
-    }),
-  );
+  const agyRuntime = ledger.registerRuntime({
+    id: "agy",
+    type: "agy",
+    dataDir: join(configDir, "agy"),
+  });
+  await delegation("running", null, agyRuntime, "secretary");
   assert.equal((await web("backend:agy:secretary")).status, "delegating");
-  await writePrivateFile(
-    agyPath,
-    JSON.stringify({
-      tasks: { task },
-      notices: {},
-      sessions: { secretary: { archived: true } },
-    }),
-  );
+  await delegation("completed", "delivered", agyRuntime, "secretary");
   assert.equal(await web("backend:agy:secretary"), undefined);
   await check();
 

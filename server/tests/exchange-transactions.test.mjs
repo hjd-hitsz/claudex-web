@@ -9,7 +9,7 @@ import {
   acceptDelegation,
   finishDelegation,
 } from "../src/backends/delegation/delegation-store.mjs";
-import { createDelegationDecisions } from "../src/backends/delegation/decisions.mjs";
+import { createInteractionRelay } from "../src/exchange/interaction-relay.mjs";
 import { createResearchThreadLookup } from "../../packages/background-terminal/delegation-records.mjs";
 
 const initial = () => ({ tasks: {}, receipts: {}, notices: {} });
@@ -262,7 +262,7 @@ test("approval decision and response attempt are durable before native submissio
     connectionKey: "connection-1",
     adapter: { state: () => ({ params: { questions } }) },
   };
-  const relay = createDelegationDecisions({
+  const relay = createInteractionRelay({
     store: f.store,
     executor: {
       resolve: async () => entry,
@@ -305,4 +305,76 @@ test("approval decision and response attempt are durable before native submissio
       .find(({ interactionId }) => interactionId === interaction.id).phase,
     "verified",
   );
+});
+
+test("reconnected pending native request reuses the persisted decision and fences cancelled interactions from late transport", async (t) => {
+  const f = await fixture(t);
+  const response = await f.store.change((data) => accept(data));
+  const native = {
+    id: "question",
+    method: "item/tool/requestUserInput",
+    params: { threadId: "executor", turnId: "turn" },
+  };
+  await f.store.change((data) => {
+    const task = data.tasks[response.task_id];
+    task.executor = { runtimeId: "executor-runtime", threadId: "executor" };
+    task.status = "waiting";
+    Object.assign(task.steps[0], { turnId: "turn", submittedAt: Date.now() });
+    task.request = {
+      localId: "input",
+      native,
+      runtimeId: "executor-runtime",
+      connectionKey: "first",
+    };
+  });
+  let generation = "first",
+    lost = true,
+    submissions = 0;
+  const entry = {
+    get connectionKey() {
+      return generation;
+    },
+    adapter: { state: () => ({ params: { questions: [native] } }) },
+  };
+  const relay = createInteractionRelay({
+    store: f.store,
+    executor: {
+      resolve: async () => entry,
+      async respond() {
+        submissions++;
+        if (lost) throw new Error("lost before native consumed");
+      },
+      call: async () => ({ thread: { turns: [] } }),
+    },
+    resolved() {},
+    wake() {},
+  });
+  await assert.rejects(
+    relay.respond({
+      id: "input",
+      result: { answers: { question: "saved answer" } },
+    }),
+    /lost/,
+  );
+  await relay.recover((await f.store.read()).tasks[response.task_id]);
+  assert.equal(submissions, 1);
+  generation = "second";
+  lost = false;
+  await relay.recover((await f.store.read()).tasks[response.task_id]);
+  assert.equal(submissions, 2);
+  const saved = (await f.store.read()).tasks[response.task_id];
+  assert.equal(saved.decisions.input.attempts.length, 2);
+  assert.deepEqual(saved.decisions.input.result, {
+    answers: { question: "saved answer" },
+  });
+  await relay.onCompletion(saved, { id: "turn", status: "interrupted" });
+  const closed = f.ledger
+    .all("interaction")
+    .find(({ requestId }) => requestId === "input");
+  assert.equal(closed.phase, "cancelled");
+  await relay.onCompletion((await f.store.read()).tasks[response.task_id], {
+    id: "turn",
+    status: "completed",
+  });
+  assert.deepEqual(f.ledger.get("interaction", closed.id), closed);
 });

@@ -73,6 +73,7 @@ test("Codex 重试状态随轮次进展、结束与连接快照更新", async (t
     turnId,
     item: { type: "commandExecution" },
   });
+  await waitFor(() => statusMessages().length === 4);
   assert.equal(statusOf(await fixture.connect()), undefined);
 
   fixture.notify("error", retry);
@@ -85,6 +86,13 @@ test("Codex 重试状态随轮次进展、结束与连接快照更新", async (t
     threadId,
     turn: { id: turnId, status: "completed" },
   });
+  await waitFor(() =>
+    messages.some(
+      (message) =>
+        message.method === "turn/completed" &&
+        message.params.turn.id === turnId,
+    ),
+  );
   assert.equal(statusOf(await fixture.connect()), undefined);
 
   const failedTurnId = "failed-turn";

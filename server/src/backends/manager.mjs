@@ -82,9 +82,6 @@ export function createBackendManager({
     changed: emitState,
     backendEntry: (id) => instances.get(id),
     modes: delegationModes,
-    recordExchange: conversations?.recordExecutionExchange,
-    observeExchange: conversations?.observeExecutionExchange,
-    deliverExchange: conversations?.deliverExchange,
   });
   const { projectResult, projectNotification } = createBackendProjection({
     config,

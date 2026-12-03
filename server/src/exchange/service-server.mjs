@@ -2,7 +2,7 @@ import { createServer } from "node:net";
 import { chmod, readFile, unlink } from "node:fs/promises";
 import { createBackendManager } from "../backends/manager.mjs";
 import { createConversationManager } from "../conversation-manager/manager.mjs";
-import { createDelegationActivity } from "../backends/delegation/activity.mjs";
+import { createWorkActivityReader } from "./work-views.mjs";
 import { connectIpc, privateDirectory, receiveIpc, sendIpc } from "../ipc.mjs";
 import { openExchangeMessageStore } from "./message-store.mjs";
 import { exchangeServiceLocation } from "./service-location.mjs";
@@ -46,14 +46,7 @@ const conversations = createConversationManager({
   configDir: config.configDir,
   storeFactory: openExchangeMessageStore,
   readRuntime: () => bridge.state().params,
-  readDelegations: createDelegationActivity(
-    config.configDir,
-    () =>
-      bridge
-        .state()
-        .params.backends.some(({ id, enabled }) => id === "agy" && enabled),
-    config.exchangeLedgerPath,
-  ),
+  readDelegations: createWorkActivityReader(config.exchangeLedgerPath),
 });
 const broadcast = (event) => {
   conversations.onNotification(event);

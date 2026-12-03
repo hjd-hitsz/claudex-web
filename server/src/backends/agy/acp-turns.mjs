@@ -156,7 +156,6 @@ export function createAgyTurns({
         turn.error = {
           message: activity.error || "agy 结束原因：" + result.stopReason,
         };
-      if (record.noticeId) await execution.finishNotice(record.noticeId, turn);
     } catch (error) {
       if (accepted && !activity.entry) {
         ignored = true;

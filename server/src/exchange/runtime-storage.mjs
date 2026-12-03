@@ -1,3 +1,4 @@
+import { runtimeView } from "./runtime-view.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -5,15 +6,13 @@ import { openExchangeLedger } from "./ledger.mjs";
 import { openExchangeShadow, sourceIdentity } from "./store.mjs";
 import { importDelegationLedger } from "./import-legacy.mjs";
 import { projectRuntimeDocument } from "./document-projection.mjs";
-import {
-  encodeRuntimeDocument,
-  decodeRuntimeDocument,
-} from "./runtime-codec.mjs";
+import { encodeRuntimeDocument } from "./runtime-codec.mjs";
 
 // A runtime owns one document. Its durable mutation, four-dimensional facts,
 // and result outbox commit together; the former JSON remains a rollback image.
 export function createExchangeRuntimeStorage(path, initial, options) {
   let opened;
+  let closing;
   let writing = Promise.resolve();
   async function initialize() {
     const ledger = await openExchangeLedger(options.ledgerPath);
@@ -66,13 +65,13 @@ export function createExchangeRuntimeStorage(path, initial, options) {
     read: () =>
       serialize(async () => {
         const { ledger, key } = await open();
-        return decodeRuntimeDocument(ledger.readDocument(key).value);
+        return runtimeView(ledger, ledger.readDocument(key).value);
       }),
     update(change, readCurrent = true, validateBeforeCommit) {
       return serialize(async () => {
         const { ledger, key } = await open();
         const current = ledger.readDocument(key);
-        current.value = decodeRuntimeDocument(current.value);
+        current.value = runtimeView(ledger, current.value);
         const taskVersions = new Map(
           Object.values(current.value.tasks ?? {}).map((task) => [
             task.id,
@@ -112,9 +111,11 @@ export function createExchangeRuntimeStorage(path, initial, options) {
     replace(value) {
       return this.update(() => value, false);
     },
-    async close() {
-      await writing;
-      if (opened) (await opened).ledger.close();
+    close() {
+      return (closing ??= (async () => {
+        await writing;
+        if (opened) (await opened).ledger.close();
+      })());
     },
   };
 }

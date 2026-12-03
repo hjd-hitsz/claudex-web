@@ -1,5 +1,5 @@
+import { executionPolicy } from "./policy.mjs";
 import { factId, bindingId } from "./identity.mjs";
-import { legacyExecution } from "./legacy-states.mjs";
 
 const layer = (source, allow, detail) => ({
   version: 1,
@@ -7,13 +7,6 @@ const layer = (source, allow, detail) => ({
   allow,
   detail,
 });
-const capabilities = [
-  "execution",
-  "workspace.read",
-  "workspace.write",
-  "network",
-  "message.accept",
-];
 
 // Native adapters supply their authorized Task and frozen executor selection.
 export function createExecutionAdmission(
@@ -34,10 +27,12 @@ export function createExecutionAdmission(
       );
     if (previous) return previous;
     const from = { runtimeId, threadId: actor.threadId };
-    const allow =
-      task.scope === "research"
-        ? ["execution", "workspace.read", "message.accept"]
-        : capabilities;
+    const policy =
+      task.policySnapshot ??
+      executionPolicy(task.scope, task.selection, {
+        runtimeId,
+        parentId: task.parentId,
+      });
     const exchange = ledger.admit({
       from,
       to: task.executor
@@ -55,20 +50,7 @@ export function createExecutionAdmission(
       taskId: factId("task", runtimeId, task.id),
       required: ["execution", "workspace.read"],
       fulfillment: "execution_result",
-      layers: {
-        target: layer(
-          "native-executor-selection",
-          capabilities,
-          task.selection,
-        ),
-        session: layer("native-task-authorization", capabilities, {
-          runtimeId,
-          parentId: task.parentId,
-          turnId: actor.turnId,
-        }),
-        task: layer("native-task-scope", allow, { scope: task.scope }),
-        entry: layer("execution-entry-v1", capabilities),
-      },
+      layers: policy.layers,
       envelope: {
         nativeTaskId: task.id,
         nativeStepId: step.id,
@@ -76,7 +58,6 @@ export function createExecutionAdmission(
         workContract: true,
       },
     });
-    ledger.recordExecution(exchange.id, legacyExecution(task.status));
     return exchange;
   }
   function result(envelope, task, notice, runtimeId) {
@@ -97,10 +78,6 @@ export function createExecutionAdmission(
           item.envelope?.nativeStepId === notice.stepId &&
           ledger.get("binding", item.from)?.runtimeId === runtimeId,
       );
-    if (original?.executionWorkId)
-      ledger.recordExecution(original.id, legacyExecution(task.status), {
-        nativeExecutor: task.executor,
-      });
     const exchange = ledger.admit({
       id: envelope.id,
       from,

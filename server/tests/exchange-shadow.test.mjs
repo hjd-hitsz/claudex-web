@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { openConversationStore } from "../src/conversation-manager/store.mjs";
+import { openConversationStore } from "../../tests/helpers/legacy-conversation-store.mjs";
 import { openExchangeShadow } from "../src/exchange/store.mjs";
 import {
   importConversationLedger,

@@ -8,7 +8,9 @@ export const agySessionStatePath = (directory) => join(directory, "state.json");
 
 export const createConfiguredAgyStore = (backend, config) =>
   createAgyStore(backend.stateDir, {
-    ledgerPath: config.exchangeLedgerPath,
+    ledgerPath:
+      config.exchangeLedgerPath ??
+      join(config.configDir, "conversation-manager", "exchange.sqlite"),
     backend,
   });
 

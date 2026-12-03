@@ -10,7 +10,7 @@ import { codexConversationMcpName } from "../src/backends/codex/conversation-too
 import { runtimeIdentity } from "../src/conversation-manager/address.mjs";
 import { createConversationManager } from "../src/conversation-manager/manager.mjs";
 import { formatConversationMessage } from "../src/conversation-manager/message.mjs";
-import { openConversationStore } from "../src/conversation-manager/store.mjs";
+import { openConversationStore } from "../../tests/helpers/legacy-conversation-store.mjs";
 
 const backend = { id: "codex", type: "codex", dataDir: "/fixture/codex" };
 const thread = (number, title) => ({
@@ -147,7 +147,7 @@ async function fixture(t, { archived = true, readArchive, seed }) {
 const active = (...activities) => ({ live: true, spinner: true, activities });
 const idle = { live: false, spinner: false, activities: [] };
 
-test("旧账本的超时投递和交接等待结算，关联回复及独立活动仍正常", async (t) => {
+test("旧账本核对失败保留跟踪，显式结案与关联回复及独立活动正常", async (t) => {
   const app = await fixture(t, {
     seed: (insert) => ({
       lost: insert(sender, archive, {
@@ -181,11 +181,11 @@ test("旧账本的超时投递和交接等待结算，关联回复及独立活�
   app.proceed();
   const result = await eventually(async () => {
     const value = await app.status(sender, lost);
-    return value.status === "unconfirmed" && value;
+    return value.receipt.reason === "归档原生历史无法访问" && value;
   });
-  assert.equal(app.archiveCalls.length, 8);
-  assert.equal(result.receipt.unresolvedChecks, 8);
-  assert.equal(result.receipt.trackingEnded, "retryLimit");
+  assert(app.archiveCalls.length >= 1);
+  assert.equal(result.dimensions.delivery.phase, "reconcile_pending");
+  await app.chat(sender, { action: "stop_tracking", messageId: lost.id });
   assert.equal(result.receipt.reason, "归档原生历史无法访问");
   const second = await app.activity(sender);
   assert.deepEqual(second, active("waitingForPeer"));
@@ -223,7 +223,7 @@ test("旧账本的超时投递和交接等待结算，关联回复及独立活�
   t.diagnostic(JSON.stringify({ phase: "正常状态对照", pending, background }));
 });
 
-test("归档后重读完整分页，按原生回执结算送达与失败", async (t) => {
+test("归档后重读完整分页，按原生回执确认送达并为缺失输入保留等待", async (t) => {
   const app = await fixture(t, {
     seed: (insert) => ({
       found: insert(sender, archive, {
@@ -276,9 +276,9 @@ test("归档后重读完整分页，按原生回执结算送达与失败", async
   const { found, absent } = app.records;
   const missing = await eventually(async () => {
     const value = await app.status(waiting, absent);
-    return value.status === "failed" && value;
+    return value.dimensions.delivery.phase === "waiting" && value;
   });
-  assert.match(missing.receipt.reason, /完整原生历史/);
+  assert.match(missing.receipt.reason, /等待归档会话恢复可写/);
   const delivered = await app.status(sender, found);
   assert.equal(delivered.status, "delivered");
   assert.deepEqual(delivered.receipt.evidence, {
@@ -287,7 +287,7 @@ test("归档后重读完整分页，按原生回执结算送达与失败", async
   });
   assert.deepEqual(await app.activity(sender), active("waitingForPeer"));
   const settled = await app.activity(waiting);
-  assert.deepEqual(settled, idle);
+  assert.deepEqual(settled, active("collaborating", "waitingForPeer"));
   t.diagnostic(
     JSON.stringify({
       phase: "归档核对结束",

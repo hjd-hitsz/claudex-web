@@ -10,6 +10,8 @@
 
 ### 改进
 
+- 统一 Exchange 执行驱动、交互决定恢复与证据案件，移除旧结果通知和消息调度写路径；按本地工作与委派关系分化任务视图，后台续跑共用策略编译。
+
 - 三个后端的会话 MCP 服务器名统一为 `claudex_conversation`，旧服务器名前缀沿用 `delegate_task` 的兼容期限，仅保留接收与历史识别。
 
 - Codex 和 Claude Code 的专家入口分别统一为 `ask_claude` 和 `ask_codex`。`delegate_task` 已弃用，将于下个版本发布 14 天后移除，时间安排见[兼容别名移除计划](docs/future_plan.md#delegate_task-兼容别名移除)。

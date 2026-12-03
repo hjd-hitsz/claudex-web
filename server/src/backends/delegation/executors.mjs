@@ -6,12 +6,16 @@ import { createClaudeWorkerAdapter } from "../claude/worker-client.mjs";
 import { createBackendConfiguration } from "../configuration.mjs";
 import { runtimeIdentity } from "../../conversation-manager/address.mjs";
 import { createBackgroundService } from "../codex/background-service.mjs";
-import { codexFullAccess } from "../codex/subscriptions.mjs";
 import { taskRequest } from "../../../../packages/background-terminal/client.mjs";
 import {
-  readOnlyThread,
-  readOnlyTurn,
-} from "../../../../packages/background-terminal/thread-policy.mjs";
+  executionPolicy,
+  executionParameters,
+} from "../../exchange/policy.mjs";
+
+export const taskExecutionParameters = (task) =>
+  executionParameters(
+    task.policySnapshot ?? executionPolicy(task.scope, task.selection),
+  );
 import { traceItems, traceOrder } from "./turn-trace.mjs";
 
 const executorPrompt = readPromptSections("delegation/workflow.md");
@@ -49,7 +53,8 @@ export function delegationTurnParams(task) {
   ]
     .filter(Boolean)
     .join("\n");
-  const { model, effort, providerId } = task.selection;
+  const policy = taskExecutionParameters(task);
+  const { model, effort, providerId } = policy.selection;
   return {
     threadId: task.executor.threadId,
     input: [
@@ -60,19 +65,8 @@ export function delegationTurnParams(task) {
     ...(model && { model }),
     ...(effort && { effort }),
     ...(providerId && { providerId }),
-    ...(task.target === "codex" &&
-      (task.scope === "research"
-        ? readOnlyTurn
-        : {
-            approvalPolicy: "never",
-            sandboxPolicy: { type: "dangerFullAccess" },
-          })),
-    ...(task.target === "claude" && {
-      delegation: task.scope,
-      collaborationMode: {
-        mode: task.scope === "research" ? "plan" : "default",
-      },
-    }),
+    ...(task.target === "codex" && policy.turn),
+    ...(task.target === "claude" && policy.claude),
   };
 }
 
@@ -344,13 +338,13 @@ export function createExecutors({ config, version, onEvent }) {
 }
 
 export function delegationStartParams(task) {
-  const { model, providerId } = task.selection;
+  const policy = taskExecutionParameters(task);
+  const { model, providerId } = policy.selection;
   return {
     cwd: task.cwd,
     ...(model && { model }),
     ...(providerId && { providerId }),
-    ...(task.target === "codex" &&
-      (task.scope === "research" ? readOnlyThread : codexFullAccess)),
+    ...(task.target === "codex" && policy.thread),
   };
 }
 

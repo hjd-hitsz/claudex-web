@@ -202,7 +202,10 @@ test("agy 整理拒绝进行中的委派和未结算的当前结果回投", asyn
     `#!${process.execPath}\nimport(${JSON.stringify(cli.href)});\n`,
     { mode: 0o700 },
   );
-  const store = createAgyStore(directory);
+  const store = createAgyStore(directory, {
+    ledgerPath: join(directory, "conversation-manager", "exchange.sqlite"),
+    backend: { stateDir: directory, executable },
+  });
   const parent = {
     id: "secretary",
     cwd: directory,
@@ -229,6 +232,7 @@ test("agy 整理拒绝进行中的委派和未结算的当前结果回投", asyn
   });
   t.after(async () => {
     adapter.close();
+    await store.close?.();
     await rm(directory, { recursive: true, force: true });
   });
   await adapter.connect();

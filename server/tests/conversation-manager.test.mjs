@@ -17,7 +17,7 @@ import {
   formatConversationMessage,
   formatLegacyConversationMessage,
 } from "../src/conversation-manager/message.mjs";
-import { openConversationStore } from "../src/conversation-manager/store.mjs";
+import { openConversationStore } from "../../tests/helpers/legacy-conversation-store.mjs";
 
 const profile = (type, value = type) => ({
   type,
@@ -626,7 +626,7 @@ test("本机 MCP 保持重连凭据并拒绝错误凭据与并发启动", async 
   const competing = context.create();
   await assert.rejects(competing.start(), /已有会话管理器运行/);
   const persisted = (
-    await stat(join(context.configDir, "conversation-manager/messages.sqlite"))
+    await stat(join(context.configDir, "conversation-manager/exchange.sqlite"))
   ).mode;
   assert.equal(persisted & 0o777, 0o600);
   releaseDelivery();
@@ -877,7 +877,7 @@ test("提问和回复保留来源与正文，旧版投递可按完整原文核�
   );
 });
 
-test("暂离线运行时保留待投递，替换后旧地址终态，归档目标可诊断", async (t) => {
+test("暂离线与替换实例保留等待，归档目标恢复前可诊断", async (t) => {
   const context = await fixture(t);
   const manager = context.create();
   await manager.start();
@@ -905,18 +905,20 @@ test("暂离线运行时保留待投递，替换后旧地址终态，归档目�
     }),
   );
   await eventually(
-    async () => (await codex.status("a", queued.messageId)).status === "failed",
+    async () =>
+      (await codex.status("a", queued.messageId)).dimensions.delivery.phase ===
+      "waiting",
   );
   assert.match(
     (await codex.status("a", queued.messageId)).receipt.reason,
-    /运行时已移除/,
+    /暂时离线/,
   );
   assert.equal(
     (await replacement.chat("a", { action: "inbox" })).messages.length,
     0,
   );
   const rejected = await send("backend:claude:a", "archived");
-  assert.equal(rejected.status, "failed");
+  assert.equal(rejected.status, "accepted");
   assert.match(
     (await codex.status("a", rejected.messageId)).receipt.reason,
     /已归档/,

@@ -1,3 +1,4 @@
+import { observeNativeWork } from "./native-work.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -5,13 +6,12 @@ import { ensureConversationDirectory } from "../conversation-manager/store.mjs";
 import { openExchangeLedger } from "./ledger.mjs";
 import { createDeliveryEngine } from "./delivery.mjs";
 import { migrateMessages } from "./migrate-messages.mjs";
-import { createExecutionAdmission } from "./execution-admission.mjs";
 import { createExchangeConnections } from "./connections.mjs";
 
 const statusFor = {
   pending: "accepted",
   waiting: "accepted",
-  submitting: "queued",
+  submitting: "unknown",
   reconcile_pending: "unknown",
   delivered: "delivered",
   failed: "failed",
@@ -23,7 +23,11 @@ const layer = (source, allow) => ({ source, version: 1, allow });
 
 // Compatibility projection for the old message API. Scheduling and all Delivery
 // state live exclusively in the new ledger, never in messages.sqlite.
-export async function openExchangeMessageStore(directory, backends) {
+export async function openExchangeMessageStore(
+  directory,
+  backends,
+  { retryMs = 5000 } = {},
+) {
   await ensureConversationDirectory(directory);
   const ledger = await openExchangeLedger(join(directory, "exchange.sqlite"));
   const legacyKey = await migrateMessages(directory, ledger);
@@ -39,6 +43,7 @@ export async function openExchangeMessageStore(directory, backends) {
   const connections = createExchangeConnections(ledger, backends);
   const engine = createDeliveryEngine({
     ledger,
+    retryMs,
     async authorize(exchange) {
       const from = ledger.get("binding", exchange.from);
       const source = backends.get(from.runtimeId)?.getAdapter();
@@ -70,7 +75,11 @@ export async function openExchangeMessageStore(directory, backends) {
       acceptedAt: exchange.acceptedAt,
       from: ledger.get("binding", exchange.from) ?? envelope.presentationFrom,
       to: ledger.get("binding", exchange.to),
-      status: statusFor[delivery.phase],
+      status:
+        delivery.phase === "reconcile_pending" &&
+        delivery.receipt?.status === "queued"
+          ? "queued"
+          : statusFor[delivery.phase],
       receipt:
         delivery.receipt ??
         (delivery.reason ? { reason: delivery.reason } : {}),
@@ -98,15 +107,12 @@ export async function openExchangeMessageStore(directory, backends) {
       .filter(Boolean);
   const get = (id) => record(ledger.get("exchange", id));
   engine.start();
-  const execution = createExecutionAdmission(
-    ledger,
-    () => engine.pump().catch(console.error),
-    connections.current,
-  );
   return {
     registerRuntime: ledger.registerRuntime,
-    recordExecution: execution.record,
-    projectExecution: ledger.projectExecution,
+    observeNativeThread: (backend, thread) =>
+      ledger.observeNativeThread(backend, thread),
+    observeNativeWork: (observation) =>
+      observeNativeWork({ ledger, ...observation }),
     connectionState: connections.changed,
     canClose(id, actor) {
       const exchange = ledger.get("exchange", id);
@@ -115,7 +121,6 @@ export async function openExchangeMessageStore(directory, backends) {
         actor,
       );
     },
-    deliverExchange: execution.result,
     ledger,
     engine,
     gatewayKey,

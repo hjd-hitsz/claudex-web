@@ -1,3 +1,4 @@
+import { executionPolicy, executionParameters } from "./exchange-policy.mjs";
 import { createBackgroundSecretaryLookup } from "./delegation-records.mjs";
 import { secretaryUpgradeRequired } from "./secretary-history-policy.mjs";
 import { secretaryProjectParams } from "./project-instructions.mjs";
@@ -23,7 +24,10 @@ export function backgroundResumeParams(threadId, research) {
   return {
     threadId,
     excludeTurns: true,
-    ...(research && { ...readOnlyThread, config: backgroundDisabled }),
+    ...executionParameters(
+      executionPolicy(research ? "research" : "implementation"),
+    ).thread,
+    ...(research && { config: backgroundDisabled }),
   };
 }
 export function createBackgroundResume(directory) {

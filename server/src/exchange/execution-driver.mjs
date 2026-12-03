@@ -1,13 +1,16 @@
-import { readRolloutTrace } from "../codex/rollout-tools.mjs";
-import { executing, finishDelegation } from "./delegation-store.mjs";
+import { taskExecutionParameters } from "../backends/delegation/executors.mjs";
+import { readRolloutTrace } from "../backends/codex/rollout-tools.mjs";
 import {
-  awaitingCodexJob,
+  executing,
+  finishDelegation,
+} from "../backends/delegation/delegation-store.mjs";
+import {
   delegationResults,
   initialTurn,
   saveDelegationResults,
-} from "./delegation-results.mjs";
+} from "../backends/delegation/delegation-results.mjs";
 
-export function createDelegationExecution({
+export function createExecutionDriver({
   store,
   executor,
   publish,
@@ -46,7 +49,9 @@ export function createDelegationExecution({
           "thread/start",
           executor.startParams(task),
           {
-            researchStart: task.target === "codex" && task.scope === "research",
+            researchStart:
+              task.target === "codex" &&
+              !taskExecutionParameters(task).writable,
           },
         );
         if (!thread?.id) throw new Error("执行端未返回会话 ID");
@@ -127,30 +132,9 @@ export function createDelegationExecution({
       Boolean(entry.adapter.state().params.activeTurns?.[threadId]) ||
       thread.status?.type === "active";
     const turn = initialTurn(thread.turns || [], step);
-    if (!turn) {
-      if (
-        Date.now() - (step.submittedAt ?? step.acceptedAt) > 30000 &&
-        !occupied() &&
-        !entry.adapter.state().params.queuedInputs?.[threadId]
-      ) {
-        const background = await executor.backgrounds(entry, threadId);
-        if (
-          background.terminals.some(
-            ({ startedAt }) => startedAt >= step.acceptedAt,
-          ) ||
-          background.jobs.some(
-            (job) => awaitingCodexJob(job, step) && job.delivery !== "accepted",
-          )
-        )
-          return;
-        await changeStep(task.id, step.id, (task, _step, data) =>
-          finishDelegation(data, task, "unknown", {
-            error: "原生历史尚无可核对的轮次回执",
-          }),
-        );
-      }
-      return;
-    }
+    // Missing history remains an unresolved submission. Only native absence
+    // evidence or an explicit initiator decision can settle this obligation.
+    if (!turn) return;
 
     const active = ["inProgress", "queued"].includes(turn.status);
     const background = active

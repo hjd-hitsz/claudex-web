@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { requestActivity } from "../../conversation-manager/request-activity.mjs";
 import { delegationSummaries } from "./delivery-summary.mjs";
-import { currentResultNotice, executing } from "./delegation-store.mjs";
+import { executing } from "./delegation-store.mjs";
 import {
   delegationHistoryEvent,
   delegationThreadId,
@@ -10,19 +10,17 @@ import {
 } from "./delegation-history.mjs";
 import { createExecutors, executorLabel } from "./executors.mjs";
 import { readDelegationStep } from "./step-details.mjs";
-import { createDelegationExecution } from "./delegation-execution.mjs";
+import { createExecutionDriver } from "../../exchange/execution-driver.mjs";
 import { createDelegationBackgroundTasks } from "./background-tasks.mjs";
-import { createDelegationDecisions } from "./decisions.mjs";
+import { createInteractionRelay } from "../../exchange/interaction-relay.mjs";
 
 export function createDelegationRuntime({
   store,
   config,
   version,
   emit,
-  deliver,
   validateParent,
   changed,
-  observeTask,
   resourceThreadId = (_task, id) => id,
 }) {
   let timer;
@@ -33,7 +31,7 @@ export function createDelegationRuntime({
     version,
     onEvent: (entry, event) => onEvent(entry, event).catch(console.error),
   });
-  const runner = createDelegationExecution({
+  const runner = createExecutionDriver({
     store,
     executor,
     publish,
@@ -41,7 +39,7 @@ export function createDelegationRuntime({
     syncRequests,
     resolveRequest,
   });
-  const decisions = createDelegationDecisions({
+  const decisions = createInteractionRelay({
     store,
     executor,
     changed,
@@ -77,7 +75,6 @@ export function createDelegationRuntime({
   }
 
   function publish(task) {
-    Promise.resolve(observeTask?.(task)).catch(console.error);
     changed?.();
     emit({
       method: "item/completed",
@@ -193,12 +190,6 @@ export function createDelegationRuntime({
     runner.scan(state.tasks);
     for (const task of Object.values(state.tasks))
       if (task.decisions) decisions.recover(task).catch(console.error);
-    for (const notice of Object.values(state.notices))
-      if (
-        ["queued", "submitting"].includes(notice.status) &&
-        currentResultNotice(state, notice)
-      )
-        deliver(notice, state).catch(console.error);
     if (!stopped && !timer) {
       timer = setTimeout(wake, 2500);
       timer.unref();

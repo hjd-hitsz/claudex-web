@@ -1,3 +1,5 @@
+import { executionFacts } from "./execution-facts.mjs";
+import { evidenceCases } from "./evidence-cases.mjs";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, mkdir } from "node:fs/promises";
@@ -128,6 +130,8 @@ export async function openExchangeLedger(path) {
         delivery,
         JSON.stringify({ ...record, observedAt: new Date().toISOString() }),
       );
+  const cases = evidenceCases({ get, put, append });
+  const observeWork = executionFacts({ get, put, append });
   function transition(id, phase, detail = {}) {
     const current = get("delivery", id);
     if (!current) throw new Error("Delivery does not exist");
@@ -157,15 +161,7 @@ export async function openExchangeLedger(path) {
     if (terminal.has(phase)) {
       const evidence =
         exchange.evidenceId && get("evidence_case", exchange.evidenceId);
-      if (evidence && !evidence.closed)
-        put("evidence_case", {
-          ...evidence,
-          closed: {
-            at: next.closed.at,
-            finalPhase: evidence.phase,
-            reason: phase,
-          },
-        });
+      if (evidence && !evidence.closed) cases.close(evidence.id, phase);
     }
     if (phase === "delivered" && exchange.replyTo) {
       const parent = get("exchange", exchange.replyTo);
@@ -175,6 +171,7 @@ export async function openExchangeLedger(path) {
           ...interaction,
           phase: "resolved",
           replyExchangeId: exchange.id,
+          closed: { at: Date.now(), finalPhase: "resolved" },
         });
     }
     return next;
@@ -183,12 +180,20 @@ export async function openExchangeLedger(path) {
     if (!address?.runtimeId || !address.threadId)
       throw new Error("Explicit runtime and session identity required");
     const id = bindingId(address.runtimeId, address.threadId);
-    put("binding", { ...address, id, generationId: generation });
+    put("binding", {
+      ...get("binding", id),
+      ...address,
+      id,
+      generationId: generation,
+    });
     return id;
   }
   const admit = createAdmission({ db, get, put, bind, transaction });
   return {
     ...documentOperations(db, transaction),
+    openCase: (...args) => transaction(() => cases.open(...args)),
+    observeCase: (...args) => transaction(() => cases.observe(...args)),
+    closeCase: (...args) => transaction(() => cases.close(...args)),
     path,
     get,
     all,
@@ -208,7 +213,15 @@ export async function openExchangeLedger(path) {
     projectExecution: (runtimeId, task) =>
       transaction(() =>
         projectExecution(
-          { db, get, all: () => nativeExchanges(task.id), put, transition },
+          {
+            db,
+            get,
+            all: () => nativeExchanges(task.id),
+            put,
+            transition,
+            observeWork,
+            cases,
+          },
           runtimeId,
           task,
         ),
@@ -241,33 +254,32 @@ export async function openExchangeLedger(path) {
         put("exchange", exchange);
       });
     },
-    recordExecution(id, phase, detail = {}) {
-      return transaction(() => {
-        const exchange = get("exchange", id);
-        const work =
-          exchange && get("execution_work", exchange.executionWorkId);
-        if (!work) throw new Error("ExecutionWork does not exist");
-        if (
-          [
-            "completed",
-            "failed",
-            "interrupted",
-            "cancelled",
-            "closed_unresolved",
-          ].includes(work.phase)
-        )
-          return work;
-        const next = { ...work, ...detail, id: work.id, phase };
-        put("execution_work", next);
-        return next;
-      });
+    observeLocalExecution: (...args) => transaction(() => observeWork(...args)),
+    observeNativeThread(backend, thread) {
+      const runtimeId = this.registerRuntime(backend);
+      const parentThreadId =
+        thread.parentThreadId ??
+        thread.source?.subAgent?.thread_spawn?.parent_thread_id;
+      if (!thread.id || !parentThreadId) return;
+      return bind(
+        {
+          runtimeId,
+          threadId: thread.id,
+          nativeParent: { runtimeId, threadId: parentThreadId },
+        },
+        null,
+      );
     },
     cancelWaiting(id) {
       return transaction(() => {
         const exchange = get("exchange", id);
         const interaction = get("interaction", exchange.interactionId);
         if (interaction.phase === "waiting_peer")
-          put("interaction", { ...interaction, phase: "cancelled" });
+          put("interaction", {
+            ...interaction,
+            phase: "cancelled",
+            closed: { at: Date.now(), finalPhase: "cancelled" },
+          });
       });
     },
     generation(runtimeId, key) {
@@ -331,27 +343,27 @@ export async function openExchangeLedger(path) {
           JSON.parse(known.record).generationId !== attempt.generationId
         )
           throw new Error("Receipt attempt identity mismatch");
-        const evidence = append(id, {
+        append(id, {
           attemptId: attempt.id,
           generationId: attempt.generationId,
           phase,
           receipt,
         });
-        if (delivery.attemptId !== attempt.id || terminal.has(delivery.phase))
+        const exchange = get("exchange", delivery.exchangeId);
+        if (delivery.attemptId !== attempt.id || terminal.has(delivery.phase)) {
+          const evidenceId =
+            delivery.attemptId === attempt.id
+              ? exchange.evidenceId
+              : factId("evidence", attempt.id);
+          if (evidenceId && get("evidence_case", evidenceId))
+            observeEvidence(cases, { ...exchange, evidenceId }, phase, receipt);
           return delivery;
+        }
         if (delivery.phase === "waiting" && delivery.reconcileRequired) {
           transition(id, "pending");
           transition(id, "submitting");
         }
-        const exchange = get("exchange", delivery.exchangeId);
-        observeEvidence(
-          get,
-          put,
-          exchange,
-          phase,
-          receipt,
-          Number(evidence.lastInsertRowid),
-        );
+        observeEvidence(cases, exchange, phase, receipt);
         return transition(id, phase, {
           receipt,
           reconcileRequired: phase === "waiting" && !receipt?.safeToRetry,
@@ -402,7 +414,8 @@ export async function openExchangeLedger(path) {
       return all("task").filter(
         (task) =>
           view === "messages" ||
-          (task.workVisible && (view !== "subagents" || task.delegated)),
+          (task.workVisible &&
+            (view !== "subagents" || task.delegated || task.nativeParent)),
       );
     },
     close: () => db.close(),

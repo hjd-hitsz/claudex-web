@@ -7,8 +7,7 @@ import { createConversationDirectory, deliveryBlock } from "./directory.mjs";
 import { projectMessageSources } from "./message-provenance.mjs";
 import { readConversation } from "./read-thread.mjs";
 import { createConversationGateway } from "./gateway.mjs";
-import { openConversationStore } from "./store.mjs";
-import { exchangeGatewayOperation } from "../exchange/gateway-operations.mjs";
+import { openExchangeMessageStore } from "../exchange/message-store.mjs";
 import { exchangeManagerHooks } from "../exchange/manager-hooks.mjs";
 import { messageParticipant } from "./message-access.mjs";
 import {
@@ -25,20 +24,12 @@ import {
   validateConversationKeys as validateKeys,
 } from "./tools.mjs";
 
-const receiptStates = new Set(
-  "deferred queued delivered failed unknown unconfirmed".split(" "),
-);
-const dispatchKey = ({ runtimeId, threadId }) =>
-  JSON.stringify([runtimeId, threadId]);
-const replyPriority = (item) =>
-  Number(item.status === "accepted" && !!item.replyTo);
-
 export function createConversationManager({
   configDir,
   readRuntime = () => ({}),
   readDelegations = async () => [],
   retryMs = 5000,
-  storeFactory = openConversationStore,
+  storeFactory = openExchangeMessageStore,
   reportError = (error) =>
     console.error("Conversation manager:", error.message),
 }) {
@@ -52,11 +43,7 @@ export function createConversationManager({
     observe,
     activitySource,
   );
-  const processing = new Map();
-  const reconciliationDue = new Map();
   let closed = false;
-  let timer;
-  let immediateScan = false;
   let store;
   const gateway = createConversationGateway(
     configDir,
@@ -75,6 +62,7 @@ export function createConversationManager({
     for (const [id, entry] of backends)
       if (entry.backendId === backend.id) backends.delete(id);
     const entry = {
+      backend,
       backendId: backend.id,
       enabled: backend.enabled !== false,
       getAdapter,
@@ -172,13 +160,8 @@ export function createConversationManager({
           ? undefined
           : deliveryBlock(destination)
         : undefined;
-    if (
-      item.status === "accepted" &&
-      reason &&
-      !processing.has(dispatchKey(recipient))
-    ) {
-      if (store.externalScheduler) store.wait(item.id, reason);
-      else store.update(item.id, "failed", { reason });
+    if (item.status === "accepted" && reason && true) {
+      store.wait(item.id, reason);
       return summarize(store.get(item.id));
     }
     if (item.status === "accepted" && !currentTarget?.getAdapter())
@@ -199,8 +182,6 @@ export function createConversationManager({
   async function invoke(runtimeId, context, name, input, boundEntry) {
     const entry = boundEntry ?? backends.get(runtimeId);
     current(runtimeId, entry);
-    if (name?.startsWith("exchange/") && entry.backendId === "agy")
-      return exchangeGatewayOperation(store, runtimeId, context, name, input);
     const adapter = entry?.getAdapter();
     if (!adapter || typeof context?.threadId !== "string" || !context.threadId)
       throw new Error("会话工具需要已就绪的原生会话");
@@ -265,7 +246,6 @@ export function createConversationManager({
             ...item.receipt,
             trackingEnded: "sender",
           });
-          reconciliationDue.delete(item.id);
           wake(item.to);
         } else if (item.status !== "unconfirmed")
           throw new Error("仅可结束已提交且尚待核对的投递跟踪");
@@ -288,146 +268,8 @@ export function createConversationManager({
     };
   }
 
-  async function dispatch(runtimeId, entry, threadId, items, state) {
-    const ordered = items.toSorted(
-      (first, second) => replyPriority(second) - replyPriority(first),
-    );
-    let blockedSubmission = false;
-    for (const item of ordered) {
-      const adapter = entry.getAdapter();
-      if (
-        closed ||
-        state.rescan ||
-        backends.get(runtimeId) !== entry ||
-        !adapter
-      )
-        return;
-      const submitting = item.status === "accepted";
-      const scheduled = reconciliationDue.get(item.id);
-      if (submitting ? blockedSubmission : scheduled?.at > Date.now()) continue;
-      let outcome;
-      try {
-        if (submitting) {
-          const target = await adapter.readThread(threadId);
-          if (
-            closed ||
-            state.rescan ||
-            backends.get(runtimeId) !== entry ||
-            entry.getAdapter() !== adapter
-          )
-            return;
-          const reason = deliveryBlock(target);
-          if (reason) {
-            store.update(item.id, "failed", {
-              reason,
-            });
-            continue;
-          }
-          item.to = threadInfo(target, { runtimeId, threadId });
-          store.claim(item);
-        }
-      } catch (error) {
-        store.update(item.id, "accepted", { reason: error.message });
-        blockedSubmission = true;
-        continue;
-      }
-      try {
-        outcome = await (submitting
-          ? adapter.deliver(item)
-          : adapter.reconcile(item, item.receipt));
-        if (!receiptStates.has(outcome?.status))
-          throw new Error("运行时投递回执无效");
-      } catch (error) {
-        outcome = {
-          status: submitting ? "unknown" : item.status,
-          reason: error.message,
-        };
-      }
-      const { status, ...receipt } = outcome;
-      if (status === "deferred") {
-        reconciliationDue.delete(item.id);
-        store.update(item.id, "accepted", receipt);
-        blockedSubmission = true;
-        continue;
-      }
-      const saved = store.update(item.id, status, {
-        ...(!submitting && item.receipt),
-        ...receipt,
-        ...(status === "queued" && {
-          queuedAt: item.receipt.queuedAt || new Date().toISOString(),
-        }),
-        ...(item.receipt.evidence &&
-          receipt.evidence && {
-            evidence: { ...item.receipt.evidence, ...receipt.evidence },
-          }),
-      });
-      if (!saved.changes) continue;
-      if (status === "queued" || status === "unknown") {
-        const interval = scheduled
-          ? Math.min(Math.max(retryMs, 60000), scheduled.interval * 2)
-          : retryMs;
-        reconciliationDue.set(item.id, { interval, at: Date.now() + interval });
-      } else reconciliationDue.delete(item.id);
-    }
-  }
-
-  function scan() {
-    timer = undefined;
-    immediateScan = false;
-    if (closed || !store) return;
-    for (const item of store.pendingOutside(
-      [...backends].filter(([, entry]) => entry.enabled).map(([id]) => id),
-    )) {
-      if (processing.has(dispatchKey(item.to))) continue;
-      store.update(item.id, "failed", {
-        ...item.receipt,
-        reason: "目标会话运行时已移除或停用",
-      });
-      reconciliationDue.delete(item.id);
-    }
-    let pending = false;
-    for (const [runtimeId, entry] of backends) {
-      const targets = Map.groupBy(
-        store.pending(runtimeId),
-        (record) => record.to.threadId,
-      );
-      if (targets.size) pending = true;
-      if (!entry.enabled || !entry.getAdapter()) continue;
-      for (const [target, items] of targets) {
-        const key = dispatchKey({ runtimeId, threadId: target });
-        if (processing.has(key)) continue;
-        const state = { rescan: false, job: null };
-        processing.set(key, state);
-        state.job = dispatch(runtimeId, entry, target, items, state)
-          .catch(reportError)
-          .finally(() => {
-            processing.delete(key);
-            if (state.rescan || backends.get(runtimeId) !== entry) wake();
-          });
-      }
-    }
-    if (pending && !immediateScan) {
-      timer = setTimeout(scan, retryMs);
-      timer.unref();
-    }
-  }
-
-  function wake(recipient) {
-    if (closed || !store) return;
-    if (store.externalScheduler) {
-      store.wake().catch(reportError);
-      return;
-    }
-    const state = recipient && processing.get(dispatchKey(recipient));
-    if (state) {
-      state.rescan = true;
-      return;
-    }
-    if (immediateScan) return;
-    clearTimeout(timer);
-    immediateScan = true;
-    timer = setTimeout(scan, 0);
-    timer.unref();
+  function wake() {
+    if (!closed && store) store.wake().catch(reportError);
   }
 
   function wakeThread(backendId, threadId) {
@@ -459,8 +301,40 @@ export function createConversationManager({
     },
     wake,
     wakeThread,
-    onNotification: (message) =>
-      conversationLifecycle(message, wake, wakeThread),
+    onNotification(message) {
+      conversationLifecycle(message, wake, wakeThread);
+      if (message.method === "thread/started" && message.params?.thread) {
+        const thread = message.params.thread;
+        const { backendId, nativeId } = resourceTarget(
+          thread.id,
+          message.backendId,
+        );
+        const entry = [...backends.values()].find(
+          (item) => item.backendId === backendId,
+        );
+        if (entry)
+          store?.observeNativeThread?.(entry.backend, {
+            ...thread,
+            id: nativeId,
+          });
+      }
+      if (["turn/started", "turn/completed"].includes(message.method)) {
+        const { backendId, nativeId } = resourceTarget(
+          message.params?.threadId,
+          message.backendId,
+        );
+        const entry = [...backends.values()].find(
+          (item) => item.backendId === backendId,
+        );
+        if (entry)
+          store?.observeNativeWork?.({
+            backend: entry.backend,
+            threadId: nativeId,
+            turn: message.params.turn,
+            parentThreadId: message.params.parentThreadId,
+          });
+      }
+    },
     trackRevert: activitySource.trackRevert,
     async listActivity() {
       return listConversationActivities(
@@ -475,6 +349,7 @@ export function createConversationManager({
         store = await storeFactory(
           join(configDir, "conversation-manager"),
           backends,
+          { retryMs },
         );
       } catch (error) {
         await gateway.close();
@@ -484,12 +359,8 @@ export function createConversationManager({
     async close() {
       if (closed) return;
       closed = true;
-      clearTimeout(timer);
       try {
         await gateway.drain();
-        await Promise.allSettled(
-          [...processing.values()].map(({ job }) => job),
-        );
       } finally {
         await store?.close();
         await gateway.close();

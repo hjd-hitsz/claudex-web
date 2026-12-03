@@ -12,7 +12,6 @@ import {
 import { buildDelegationSelection } from "../delegation/settings.mjs";
 import { createDelegationRuntime } from "../delegation/runtime.mjs";
 import { findDelegationTask, traceId } from "../delegation/trace-ids.mjs";
-import { delegationNotice, noticeMarker } from "./delegation-delivery.mjs";
 import {
   archivedToolOutput,
   readArchivedToolOutput,
@@ -31,23 +30,11 @@ export function createDelegations({
   sessions,
   conversationEndpoint,
 }) {
-  const delivery = new Set();
   const runtime = createDelegationRuntime({
     store,
     config,
     version,
     emit,
-    deliver,
-    observeTask: (task) => {
-      if (config.exchangeLedgerPath) return;
-      const endpoint = conversationEndpoint?.();
-      if (endpoint?.exchangeProtocol)
-        return callConversationGateway(endpoint, {
-          threadId: task.parentId,
-          name: "exchange/projectExecution",
-          args: { task },
-        });
-    },
     validateParent: store.session,
   });
   function agyEntry(token) {
@@ -181,14 +168,6 @@ export function createDelegations({
         obsolete: previous !== task.steps.at(-1).id && request,
       };
     });
-    const endpoint = conversationEndpoint?.();
-    if (endpoint?.exchangeProtocol)
-      await callConversationGateway(endpoint, {
-        threadId: entry.id,
-        turnId: turn.id,
-        name: "exchange/recordExecution",
-        args: { task, request: input },
-      });
     if (obsolete) runtime.resolveRequest(task.parentId, obsolete.localId);
     runtime.publish(task);
     runtime.wake();
@@ -217,81 +196,6 @@ export function createDelegations({
     }
   }
 
-  async function finishNotice(id, turn) {
-    await store.change((data) => {
-      const notice = data.notices[id];
-      if (notice.status === "submitting")
-        notice.status = turn.status === "completed" ? "delivered" : "uncertain";
-    });
-  }
-  async function deliver(notice, state) {
-    const session = state.sessions[notice.parentId];
-    const endpoint = conversationEndpoint?.();
-    if (config.exchangeLedgerPath && !endpoint?.exchangeProtocol) return;
-    if (endpoint?.exchangeProtocol) {
-      const task = state.tasks[notice.taskId];
-      const presentation = delegationNotice(notice, task);
-      const outcome = await callConversationGateway(endpoint, {
-        threadId: notice.parentId,
-        name: "exchange/result",
-        args: {
-          task,
-          notice,
-          envelope: {
-            id: notice.stepId,
-            from: {
-              threadId: task.executor?.threadId,
-              title: task.target === "codex" ? "Codex" : "Claude Code",
-            },
-            to: { threadId: notice.parentId },
-            body: presentation.prompt[0].text,
-            serializedText: presentation.prompt[0].text,
-            presentationItems: presentation.items,
-          },
-        },
-      });
-      if (["delivered", "failed"].includes(outcome.status))
-        await store.change((data) => {
-          data.notices[notice.id].status = outcome.status;
-        });
-      return;
-    }
-    if (
-      !session ||
-      session.deleted ||
-      session.archived ||
-      sessions().busy(session.id) ||
-      delivery.has(session.id)
-    )
-      return;
-    delivery.add(session.id);
-    try {
-      if (notice.status === "submitting") {
-        const updates = await sessions().replay(session);
-        const history = updates
-          .filter((update) => update.sessionUpdate === "user_message_chunk")
-          .map((update) => update.content?.text || "")
-          .join("");
-        await store.change((data) => {
-          data.notices[notice.id].status = [
-            noticeMarker(notice.id),
-            noticeMarker(notice.id, true),
-          ].some((marker) => history.includes(marker))
-            ? "delivered"
-            : "uncertain";
-        });
-      } else {
-        const { prompt, ...record } = delegationNotice(
-          notice,
-          state.tasks[notice.taskId],
-        );
-        await sessions().prompt(session, record, { notice: true }, prompt);
-      }
-    } finally {
-      delivery.delete(session.id);
-    }
-  }
-
   return {
     ...runtime,
     list,
@@ -300,8 +204,7 @@ export function createDelegations({
     invoke,
     acpRequest: answerAcpPermission,
     prepareMcp,
-    finishNotice,
-    delivering: (id) => delivery.has(id),
+    delivering: () => false,
   };
 }
 

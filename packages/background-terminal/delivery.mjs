@@ -1,3 +1,4 @@
+import { executionPolicy, executionParameters } from "./exchange-policy.mjs";
 import { taskPrompt } from "./prompts.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -7,7 +8,6 @@ import { withCodex } from "./codex.mjs";
 import {
   backgroundResumeParams,
   createBackgroundResume,
-  readOnlyTurn,
 } from "./thread-policy.mjs";
 
 const notificationName = (batch) =>
@@ -141,7 +141,9 @@ export function createDelivery(
             threadId,
             input: [],
             turnTrigger: "background_task",
-            ...(research && readOnlyTurn),
+            ...executionParameters(
+              executionPolicy(research ? "research" : "implementation"),
+            ).turn,
             additionalContext: {
               ...(!research && BACKGROUND_TURN_CONTEXT),
               claudex_background_update: {

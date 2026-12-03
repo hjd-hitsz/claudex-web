@@ -1,3 +1,4 @@
+import { executionPolicy } from "../../exchange/policy.mjs";
 import { isDeepStrictEqual } from "node:util";
 import { randomUUID } from "node:crypto";
 import { resultNoticePayload } from "./call-chain.mjs";
@@ -112,6 +113,10 @@ export function acceptDelegation(
     };
     data.tasks[task.id] = task;
   }
+  task.policySnapshot ??= executionPolicy(task.scope, task.selection, {
+    runtimeId: task.sourceRuntime,
+    parentId: task.parentId,
+  });
   task.steps.push({
     id: randomUUID(),
     request: input.request.trim(),

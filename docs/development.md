@@ -383,6 +383,8 @@ Claude Code 使用 `client/src/assets/claude.svg` 中取自官方网站页首标
 
 构建后运行 `CHROME_PATH=/path/to/chromium BROWSER_OUTPUT_DIR=.cache/goal-browser node tests/browser/commands.mjs`，使用生产构建及隔离模拟对话核对目标创建、暂停、恢复、侧边编辑、预算、深浅主题、窄屏及 80%～200% 实际浏览器缩放；通过 Chromium 设置页调整页面缩放并核对 DPR。目标控制器测试覆盖通知与迟到请求、重复提交、失败重试和替换确认。`node --import ./tests/helpers/test-console.mjs tests/integration/codex-native-goals.mjs` 使用临时原生目录验证真实 Codex 的暂停目标创建、读取、编辑、清除与通知，模型调用为零；Claude 原生执行验证使用同样预加载入口运行 `tests/integration/claude-native-goals.mjs`，接入本机模拟模型服务，核对原生目标评估及预算生命周期。右侧目标面板采用单行标题、紧凑工具栏与独立滚动正文，预算默认收起，展开后验证输入与保存。
 
+Exchange 验证使用 `node --import ./tests/helpers/test-console.mjs tests/integration/exchange-service.mjs`，加 `--systemd` 验证用户服务模式；默认验证普通脱离进程。通过 `EXCHANGE_PROOF_DIR` 选择私有结果目录，记录真实 CLI/SDK 请求、沙箱拒绝、交付恢复及崩溃窗口；模型输出由隔离协议服务提供。`exchange-transactions.test.mjs` 与 `exchange-convergence.test.mjs` 验证决定先于答复、重连复用、不可变结案、矛盾证据和工作视图分化。旧消息账本写入器仅保留在 `tests/helpers/legacy-conversation-store.mjs` 生成迁移夹具，生产代码只读旧来源。
+
 ## 从源码运行后台服务
 
 在项目根目录执行：

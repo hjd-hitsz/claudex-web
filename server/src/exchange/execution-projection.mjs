@@ -6,18 +6,10 @@ import {
 import { legacyExecution } from "./legacy-states.mjs";
 import { projectNativeInteractions } from "./interaction-projection.mjs";
 
-const terminal = new Set([
-  "completed",
-  "failed",
-  "interrupted",
-  "cancelled",
-  "closed_unresolved",
-]);
-
-// Execution remains native-owned. These observations link the native attempt,
-// receipt, and outstanding request to the independently owned live facts.
+// The execution driver supplies native observations. This reducer alone owns
+// ExecutionWork transitions; the runtime document is a compatibility view.
 export function projectExecution(
-  { db, get, all, put, transition },
+  { db, get, all, put, transition, observeWork, cases },
   runtimeId,
   task,
 ) {
@@ -32,23 +24,16 @@ export function projectExecution(
       ({ id }) => id === exchange.envelope.nativeStepId,
     );
     if (!step) continue;
-    const work = get("execution_work", exchange.executionWorkId);
     const latest = step === task.steps.at(-1);
     const phase = latest
       ? legacyExecution(task.status)
       : step.result?.status === undefined
         ? "closed_unresolved"
         : legacyExecution(step.result.status);
-    if (
-      !terminal.has(work.phase) &&
-      !(work.phase === "running" && ["accepted", "starting"].includes(phase))
-    )
-      put("execution_work", {
-        ...work,
-        phase,
-        nativeExecutor: task.executor ?? null,
-        nativeTurnId: step.turnId ?? null,
-      });
+    observeWork(exchange.id, phase, {
+      nativeExecutor: task.executor ?? null,
+      nativeTurnId: step.turnId ?? null,
+    });
     if (task.executor) {
       const to = bindingId(task.executor.runtimeId, task.executor.threadId);
       put("binding", {
@@ -90,6 +75,23 @@ export function projectExecution(
           source: "native-execution-ledger",
         }),
       );
+      const evidenceId = exchange.evidenceId ?? factId("evidence", attemptId);
+      cases.open(
+        evidenceId,
+        `Native recipient accepted execution attempt ${attemptId}`,
+        { exchangeId: exchange.id, attemptId, generationId },
+      );
+      exchange.evidenceId = evidenceId;
+      if (step.turnId && !get("evidence_case", evidenceId).closed)
+        cases.observe(evidenceId, {
+          verdict: "verified",
+          attemptId,
+          receipt: {
+            turnId: step.turnId,
+            runtimeId: executionRuntime,
+            generationId,
+          },
+        });
       if (delivery.phase === "pending")
         transition(delivery.id, "submitting", { attemptId });
       if (step.turnId)

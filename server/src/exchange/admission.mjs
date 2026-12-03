@@ -67,6 +67,7 @@ export function createAdmission({ db, get, put, bind, transaction }) {
           workVisible: request.workVisible ?? work,
           constraints: policy.layers.task,
           delegated: request.delegated ?? work,
+          nativeParent: request.nativeParent ?? null,
         });
       const deliveryId = factId("delivery", id);
       const interactionId = factId("interaction", id);

@@ -14,7 +14,7 @@ import {
   importConversationLedger,
   importDelegationLedger,
 } from "../src/exchange/import-legacy.mjs";
-import { openConversationStore } from "../src/conversation-manager/store.mjs";
+import { openConversationStore } from "../../tests/helpers/legacy-conversation-store.mjs";
 
 const expected = {
   interaction: [

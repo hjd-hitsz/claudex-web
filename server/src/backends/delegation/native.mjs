@@ -1,13 +1,12 @@
+import { join } from "node:path";
 import {
   resourceId,
   resourceTarget,
 } from "../../../../shared/backend-identity.mjs";
 import { runtimeIdentity } from "../../conversation-manager/address.mjs";
 import { delegationStepToolName } from "../../conversation-manager/tools.mjs";
-import { createStorage } from "../storage.mjs";
 import { createExchangeRuntimeStorage } from "../../exchange/runtime-storage.mjs";
-import { acceptDelegation, currentResultNotice } from "./delegation-store.mjs";
-import { noticeResult } from "./call-chain.mjs";
+import { acceptDelegation } from "./delegation-store.mjs";
 import { findDelegationTask, traceId } from "./trace-ids.mjs";
 import { executorLabel } from "./executors.mjs";
 import { createDelegationRuntime } from "./runtime.mjs";
@@ -24,23 +23,21 @@ export function createNativeDelegation({
   changed,
   backendEntry,
   modes,
-  recordExchange,
-  observeExchange,
-  deliverExchange,
 }) {
-  const storage = (
-    config.exchangeLedgerPath
-      ? (path, data) =>
-          createExchangeRuntimeStorage(path, data, {
-            ledgerPath: config.exchangeLedgerPath,
-            format: "native_json",
-          })
-      : createStorage
-  )(nativeDelegationStatePath(config.configDir), {
-    tasks: {},
-    notices: {},
-    receipts: {},
-  });
+  const storage = createExchangeRuntimeStorage(
+    nativeDelegationStatePath(config.configDir),
+    {
+      tasks: {},
+      notices: {},
+      receipts: {},
+    },
+    {
+      ledgerPath:
+        config.exchangeLedgerPath ??
+        join(config.configDir, "conversation-manager", "exchange.sqlite"),
+      format: "native_json",
+    },
+  );
   const store = {
     ...storage,
     async change(change, validateBeforeCommit) {
@@ -56,7 +53,6 @@ export function createNativeDelegation({
       return result;
     },
   };
-  const delivery = new Set();
   let snapshot = idleSnapshot;
   let revision = 0;
   let stopped = false;
@@ -65,10 +61,6 @@ export function createNativeDelegation({
     config,
     version,
     emit,
-    deliver,
-    observeTask: config.exchangeLedgerPath
-      ? undefined
-      : (task) => observeExchange?.(task.sourceRuntime, task),
     resourceThreadId: (task, id) =>
       resourceId(resourceTarget(task.parentId).backendId, id),
     changed: () => refresh().catch(console.error),
@@ -157,89 +149,10 @@ export function createNativeDelegation({
         obsolete: step && step !== task.steps.at(-1) && pending,
       };
     }, requireConnection);
-    await recordExchange?.(sourceRuntime, actor, request, task);
     if (obsolete) runtime.resolveRequest(id, obsolete.localId);
     runtime.publish(task);
     runtime.wake();
     return { ...response, task_id: traceId(response.task_id) };
-  }
-
-  async function deliver(notice, { tasks }) {
-    const { backendId, nativeId } = resourceTarget(notice.parentId);
-    const entry = backendEntry(backendId);
-    const task = tasks[notice.taskId];
-    if (
-      !entry?.adapter?.ready ||
-      entry.changing ||
-      runtimeIdentity(entry.backend) !== task.sourceRuntime ||
-      delivery.has(notice.parentId)
-    )
-      return;
-    delivery.add(notice.parentId);
-    try {
-      const adapter = entry.adapter.conversationManager;
-      const to = await adapter.readThread(nativeId);
-      if (!to) return;
-      const claiming = notice.status === "queued";
-      // Codex checks the exact submitted text when reconciling a receipt.
-      const payload = claiming ? noticeResult(notice, task) : notice.payload;
-      const wireId = claiming ? traceId(task.id) : (notice.wireId ?? task.id);
-      const envelope = {
-        id: notice.stepId,
-        ...((claiming || notice.wireId) && {
-          displayId: traceId(notice.stepId),
-        }),
-        replyTo: null,
-        delegation: true,
-        from: {
-          threadId: task.executor?.threadId,
-          title: executorLabel(task.target),
-        },
-        to,
-        body: JSON.stringify({ task_id: wireId, ...payload }),
-      };
-      const unified = await deliverExchange?.(
-        envelope,
-        task,
-        notice,
-        task.sourceRuntime,
-      );
-      if (unified) {
-        if (["delivered", "failed"].includes(unified.status))
-          await store.change((data) => {
-            const item = data.notices[notice.id];
-            if (["queued", "submitting"].includes(item.status))
-              item.status = unified.status;
-          });
-        return;
-      }
-      if (claiming) {
-        const claimed = await store.change((data) => {
-          const item = data.notices[notice.id];
-          if (item.status !== "queued" || !currentResultNotice(data, item))
-            return false;
-          item.payload = payload;
-          item.wireId = wireId;
-          item.status = "submitting";
-          return true;
-        });
-        if (!claimed) return;
-      }
-      const outcome = await (claiming
-        ? adapter.deliver(envelope)
-        : adapter.reconcile(envelope));
-      const status =
-        { deferred: "queued", delivered: "delivered", failed: "failed" }[
-          outcome.status
-        ] || "submitting";
-      if (status === "submitting") return;
-      await store.change((data) => {
-        const item = data.notices[notice.id];
-        if (item.status === "submitting") item.status = status;
-      });
-    } finally {
-      delivery.delete(notice.parentId);
-    }
   }
 
   return {

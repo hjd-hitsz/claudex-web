@@ -1,3 +1,4 @@
+import { evidenceCases } from "./evidence-cases.mjs";
 import { factId, generationId } from "./identity.mjs";
 import { requestActivity } from "../conversation-manager/request-activity.mjs";
 
@@ -9,11 +10,42 @@ export function projectNativeInteractions(
   step,
 ) {
   const current = step === task.steps.at(-1) ? task.request : null;
+  const cases = evidenceCases({
+    get,
+    put,
+    append: (id, record) =>
+      db
+        .prepare("INSERT INTO evidence(delivery,record) VALUES (?,?)")
+        .run(id, JSON.stringify({ ...record, observedAt: Date.now() })),
+  });
   const decisions = Object.values(task.decisions ?? {}).filter(
     (decision) =>
       decision.native.params?.turnId === step.turnId ||
       step.turnIds?.includes(decision.native.params?.turnId),
   );
+  for (const row of db
+    .prepare(
+      "SELECT record FROM entities WHERE kind='interaction' AND json_extract(record,'$.exchangeId')=?",
+    )
+    .all(exchange.id)) {
+    const item = JSON.parse(row.record);
+    if (
+      ["waiting_input", "waiting_approval"].includes(item.phase) &&
+      item.requestId !== current?.localId &&
+      !task.decisions?.[item.requestId] &&
+      (step.supersededAt ||
+        !["accepted", "starting", "running", "waiting"].includes(task.status))
+    )
+      put("interaction", {
+        ...item,
+        phase: "cancelled",
+        closed: {
+          at: Date.now(),
+          finalPhase: "cancelled",
+          reason: "owning execution ended or replaced",
+        },
+      });
+  }
   for (const record of [...decisions, ...(current ? [current] : [])]) {
     const requestId = record.localId ?? record.id;
     const id = factId("interaction", exchange.id, requestId);
@@ -57,7 +89,7 @@ export function projectNativeInteractions(
           nativeReceipt: decision.nativeReceipt ?? null,
         }),
         ...(terminal.has(phase) && {
-          closed: { at: Date.now(), finalPhase: phase },
+          closed: decision?.closed ?? { at: Date.now(), finalPhase: phase },
         }),
       });
     } else if (
@@ -90,30 +122,53 @@ export function projectNativeInteractions(
     }
     for (const attempt of decision?.attempts ?? []) {
       const evidenceId = factId("evidence", id, attempt.id);
-      const existing = get("evidence_case", evidenceId);
-      if (existing?.closed) continue;
-      const phase =
-        decision.phase === "resolved"
+      cases.open(
+        evidenceId,
+        `Native request ${String(record.native.id)} consumed response attempt ${attempt.id} for persisted decision ${decision.id}`,
+        { exchangeId: exchange.id, interactionId: id, attemptId: attempt.id },
+      );
+      const previous = get("evidence_case", evidenceId);
+      const observation = decision.observations?.find(
+        (item) => item.attemptId === attempt.id && item.verdict,
+      );
+      const verdict =
+        observation?.verdict ??
+        (decision.phase === "resolved"
           ? "verified"
           : decision.nativeReceipt
             ? "partial"
-            : "pending";
-      put("evidence_case", {
-        id: evidenceId,
-        exchangeId: exchange.id,
-        interactionId: id,
-        attemptId: attempt.id,
-        phase,
-        proposition: `Native request ${String(record.native.id)} consumed response attempt ${attempt.id} for persisted decision ${decision.id}`,
-        evidenceVersion: decision.nativeReceipt ? 1 : 0,
-        ...(terminal.has(decision.phase) && {
-          closed: {
-            finalPhase: phase,
-            evidenceVersion: decision.nativeReceipt ? 1 : 0,
-            reason: decision.phase,
-          },
-        }),
-      });
+            : "pending");
+      if (previous.phase !== verdict || !previous.evidenceVersion)
+        cases.observe(evidenceId, {
+          verdict,
+          receipt: decision.nativeReceipt,
+          observation,
+        });
+      if (terminal.has(decision.phase)) cases.close(evidenceId, decision.phase);
+    }
+    for (const observation of decision?.observations ?? []) {
+      const observationKey = factId(
+        "observation",
+        id,
+        JSON.stringify(observation),
+      );
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM evidence WHERE json_extract(record,'$.observationKey')=?",
+          )
+          .get(observationKey)
+      )
+        db.prepare("INSERT INTO evidence(delivery,record) VALUES (?,?)").run(
+          exchange.deliveryId,
+          JSON.stringify({
+            kind: "interaction_observation",
+            interactionId: id,
+            observationKey,
+            observation,
+            observedAt: Date.now(),
+          }),
+        );
     }
     if (record === current || !current) exchange.interactionId = id;
   }

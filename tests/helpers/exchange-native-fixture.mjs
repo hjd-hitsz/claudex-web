@@ -269,6 +269,57 @@ export async function exchangeNativeFixture({ systemd = false } = {}) {
   proofs.networkHostReachable = true;
   const claude = await messagesServer(async (body) => {
     const prompt = JSON.stringify(body.messages);
+    if (prompt.includes("CASE_CLAUDE_SOURCE") && body.tools?.length) {
+      const returned = body.messages
+        .flatMap(({ content }) => (Array.isArray(content) ? content : []))
+        .some(({ tool_use_id }) => tool_use_id === "claude-source-ask");
+      if (!returned && !prompt.includes("Claudex 委派执行结果")) {
+        const tool = body.tools.find(({ name }) =>
+          name.endsWith("__ask_codex"),
+        );
+        assert(tool, "Claude source publishes ask_codex");
+        return [
+          {
+            type: "tool_use",
+            id: "claude-source-ask",
+            name: tool.name,
+            input: {
+              request: "CASE_CODEX_EXEC return isolated answer",
+              request_id: "claude-source",
+              scope: "research",
+            },
+          },
+        ];
+      }
+      proofs.claudeSourceReturned = prompt.includes("Claudex 委派执行结果");
+    }
+    if (prompt.includes("CASE_RELAY_INPUT") && body.tools?.length) {
+      const returned = body.messages
+        .flatMap(({ content }) => (Array.isArray(content) ? content : []))
+        .some(({ tool_use_id }) => tool_use_id === "relay-question");
+      if (!returned)
+        return [
+          {
+            type: "tool_use",
+            id: "relay-question",
+            name: "AskUserQuestion",
+            input: {
+              questions: [
+                {
+                  question: "Choose the isolated fixture color",
+                  header: "Color",
+                  options: [
+                    { label: "Blue", description: "Fixture blue" },
+                    { label: "Green", description: "Fixture green" },
+                  ],
+                  multiSelect: false,
+                },
+              ],
+            },
+          },
+        ];
+      proofs.relayAnswer = prompt;
+    }
     if (prompt.includes("CASE_CLAUDE_RESEARCH")) {
       const blocks = body.messages.flatMap(({ content }) =>
         Array.isArray(content) ? content : [],
@@ -587,6 +638,7 @@ export async function exchangeNativeFixture({ systemd = false } = {}) {
     events,
     nativeRequests,
     controls,
+    bin,
     gate,
     rpc,
     chat,

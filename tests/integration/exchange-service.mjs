@@ -311,6 +311,49 @@ try {
       })),
     };
   });
+  await record("exchange_restart_preserves_running_delegation", async () => {
+    const held = fixture.gate("CASE_DELEGATE_EXEC");
+    const source = await newThread({ delegationMode: true });
+    const turn = await input(source, "CASE_DELEGATE");
+    await until(() => held.entered.value, "native execution held", 60000);
+    await done(source, turn.id);
+    const work = fixture
+      .facts("execution_work")
+      .find((item) => item.phase === "running");
+    assert(work?.nativeExecutor);
+    const pids = await restart("SIGTERM");
+    held.release.resolve();
+    const completed = await until(
+      () =>
+        fixture
+          .facts("execution_work")
+          .find((item) => item.id === work.id && item.phase === "completed"),
+      "delegation recovered",
+      60000,
+    );
+    assert.deepEqual(completed.nativeExecutor, work.nativeExecutor);
+    const original = fixture
+      .facts("exchange")
+      .find((item) => item.id === work.exchangeId);
+    const result = await until(
+      () =>
+        fixture
+          .facts("exchange")
+          .find(
+            (item) => item.taskId === original.taskId && !item.executionWorkId,
+          ),
+      "recovered result",
+      60000,
+    );
+    await fixture.delivery(result.id, "delivered");
+    return {
+      ...pids,
+      nativeExecutor: completed.nativeExecutor,
+      workId: work.id,
+      attempts: attempts(original.deliveryId),
+      resultExchange: result.id,
+    };
+  });
   await record("claude_research_write_and_network_block", async () => {
     const source = await newThread({ delegationMode: true });
     const turn = await input(source, "CASE_CLAUDE_RESEARCH");

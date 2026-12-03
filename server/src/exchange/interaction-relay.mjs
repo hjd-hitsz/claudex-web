@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 
 // Decisions commit before native responses. Transport acceptance is retained
 // separately from confirmation by the owning native turn.
-export function createDelegationDecisions({
+export function createInteractionRelay({
   store,
   executor,
   changed,
@@ -20,13 +20,26 @@ export function createDelegationDecisions({
     await store.change((data) => {
       const task = data.tasks[taskId];
       const decision = task.decisions?.[decisionId];
-      if (!decision || finalized.has(decision.phase)) return;
-      decision.phase = turn.status === "interrupted" ? "cancelled" : "resolved";
+      if (!decision) return;
+      const receipt = {
+        turnId: turn.id,
+        status: turn.status,
+        source: "native-turn",
+      };
+      if (finalized.has(decision.phase)) {
+        (decision.observations ??= []).push(receipt);
+        return;
+      }
+      decision.phase =
+        turn.status === "interrupted" || !decision.attempts?.length
+          ? "cancelled"
+          : "resolved";
       decision.nativeReceipt = {
         turnId: turn.id,
         status: turn.status,
         source: "native-turn",
       };
+      decision.closed = { at: Date.now(), finalPhase: decision.phase };
       if (task.request?.localId === decisionId) task.request = null;
     });
     changed?.();
@@ -37,6 +50,12 @@ export function createDelegationDecisions({
     try {
       const pending = entry.adapter.state().params.questions || [];
       if (!pending.some((candidate) => matches(candidate, decision))) return;
+      const last = decision.attempts?.at(-1);
+      if (
+        decision.phase === "response_submitting" &&
+        last?.generationKey === entry.connectionKey
+      )
+        return;
       const attempt = {
         id: randomUUID(),
         generationKey: entry.connectionKey,
@@ -47,9 +66,20 @@ export function createDelegationDecisions({
       await store.change((data) => {
         const current = data.tasks[task.id].decisions[decision.id];
         if (finalized.has(current.phase)) return;
+        if (current.phase === "response_submitting") {
+          current.phase = "decision_persisted";
+          (current.observations ??= []).push({
+            attemptId: current.attempts.at(-1).id,
+            verdict: "refuted",
+            source: "native-request-pending-after-reconnect",
+            generationKey: entry.connectionKey,
+          });
+        }
         current.phase = "response_submitting";
         (current.attempts ??= []).push(attempt);
       });
+      const fresh = (await store.read()).tasks[task.id].decisions[decision.id];
+      if (finalized.has(fresh.phase)) return;
       await executor.respond(
         entry,
         decision.native,
@@ -58,7 +88,16 @@ export function createDelegationDecisions({
       );
       await store.change((data) => {
         const current = data.tasks[task.id];
-        current.decisions[decision.id].transportAccepted = true;
+        const saved = current.decisions[decision.id];
+        if (finalized.has(saved.phase)) {
+          (saved.observations ??= []).push({
+            source: "native-response-transport",
+            attemptId: attempt.id,
+            accepted: true,
+          });
+          return;
+        }
+        saved.transportAccepted = true;
         if (current.request?.localId === decision.id) current.request = null;
         if (current.status === "waiting") current.status = "running";
       });
@@ -134,10 +173,7 @@ export function createDelegationDecisions({
     },
     async onCompletion(task, turn) {
       for (const decision of Object.values(task.decisions ?? {}))
-        if (
-          !finalized.has(decision.phase) &&
-          decision.native.params?.turnId === turn.id
-        )
+        if (decision.native.params?.turnId === turn.id)
           await complete(task.id, decision.id, turn);
     },
   };
