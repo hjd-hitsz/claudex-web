@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { on, once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { bridge, waitFor, close } from "../../tests/helpers/bridge.mjs";
 import { MAX_RPC_MESSAGE_BYTES } from "../src/rpc-transport.mjs";
@@ -380,14 +380,17 @@ test("后端重连后恢复空闲对话仍即时释放", { timeout: 10000 }, asy
   });
   const client = await app.connect();
   await app.rpc(client, "thread/resume", { threadId: "reconnected" });
-  const reconnected = new Promise((resolve) =>
-    client.on("message", (bytes) => {
-      const message = JSON.parse(bytes);
-      if (message.method === "lan/state" && message.params.ready) resolve();
-    }),
-  );
+  const messages = on(client, "message", { signal: t.signal });
   upstream.close();
-  await reconnected;
+  // 断线前排队的快照仍可能报告就绪，重连须观察 Codex 的状态转换。
+  let disconnected = false;
+  for await (const [bytes] of messages) {
+    const { method, params } = JSON.parse(bytes);
+    if (method !== "lan/state") continue;
+    const codex = params.backends.find(({ id }) => id === "codex");
+    if (codex?.ready === false) disconnected = true;
+    if (disconnected && codex?.ready === true) break;
+  }
   await app.rpc(client, "thread/resume", { threadId: "reconnected" });
   await close(client);
   await waitFor(() => app.unsubscribed().length);

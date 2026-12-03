@@ -29,7 +29,7 @@ test("authenticated HTTP restart survives the original process and restores its 
   await writeFile(
     fixture,
     `import https from 'node:https';
-import {readFile, writeFile} from 'node:fs/promises';
+import {readFile, rename, writeFile} from 'node:fs/promises';
 import {createServiceMaintenance} from ${JSON.stringify(imports.maintenance)};
 import {createMaintenanceHandler} from ${JSON.stringify(imports.handler)};
 import {createAuthentication} from ${JSON.stringify(imports.auth)};
@@ -44,7 +44,11 @@ const server = https.createServer({key:await readFile(directory+'/tls/private-ke
   if(req.url === '/healthz') return res.end(JSON.stringify({version:{version:'4.0.1'},pid:process.pid}));
   if(authentication.authorize(req,res)) await handler(req,res,req.url);
 });
-server.listen(port,'127.0.0.1',async()=>{config.port=server.address().port;await writeFile(directory+'/port',String(config.port));});
+server.listen(port, '127.0.0.1', async () => {
+  config.port = server.address().port;
+  await writeFile(directory + '/port.tmp', String(config.port));
+  await rename(directory + '/port.tmp', directory + '/port');
+});
 process.once('SIGTERM',()=>{service.close();server.close(()=>process.exit());});
 `,
   );
@@ -58,11 +62,15 @@ process.once('SIGTERM',()=>{service.close();server.close(()=>process.exit());});
     });
     for (let i = 0; i < 100; i++) {
       try {
-        port = Number(await readFile(join(directory, "port"), "utf8"));
-        break;
-      } catch {
-        await delay(20);
+        const value = Number(await readFile(join(directory, "port"), "utf8"));
+        if (Number.isInteger(value) && value >= 1 && value <= 65535) {
+          port = value;
+          break;
+        }
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
       }
+      await delay(20);
     }
     assert.ok(port, await readFile(join(directory, "original.log"), "utf8"));
     const origin = `https://127.0.0.1:${port}`;
