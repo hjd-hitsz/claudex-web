@@ -103,6 +103,7 @@ export function createAppState() {
   };
 
   let { draft: initialDraft, ...sharedState } = state;
+  let streamFrame = null;
   const sharedListeners = new Set();
   const draftListeners = new Set();
   const subscribe = (listeners, listener) => {
@@ -236,14 +237,35 @@ export function createAppState() {
     const sharedChanged = Object.keys(sharedPatch).some(
       (key) => !Object.is(sharedState[key], sharedPatch[key]),
     );
-    if (sharedChanged) sharedState = { ...sharedState, ...sharedPatch };
-    if (sharedChanged) for (const fn of sharedListeners) fn();
+    if (sharedChanged) {
+      if (streamFrame !== null) {
+        globalThis.cancelAnimationFrame(streamFrame);
+        streamFrame = null;
+      }
+      sharedState = { ...sharedState, ...sharedPatch, items: state.items };
+      for (const fn of sharedListeners) fn();
+    }
     if (!Object.is(previousDraft, state.draft))
       for (const fn of draftListeners) fn();
+  }
+  function setStreamingItems(items) {
+    // History and incoming deltas read the latest items immediately. The view
+    // receives one snapshot per frame while the transport is streaming.
+    state = { ...state, items };
+    if (streamFrame !== null) return;
+    if (typeof globalThis.requestAnimationFrame !== "function") {
+      set({ items });
+      return;
+    }
+    streamFrame = globalThis.requestAnimationFrame(() => {
+      streamFrame = null;
+      set({ items: state.items });
+    });
   }
   return {
     get: () => state,
     set,
+    setStreamingItems,
     setThreadMode(id, mode) {
       if (state.current?.id === id) set({ mode });
       else {

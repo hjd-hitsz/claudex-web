@@ -17,6 +17,7 @@ export function ExecutionError() {
   const message = showTurnFailure
     ? turn.error?.message || "任务失败，请重试。"
     : s.error;
+  const details = showTurnFailure ? turn.error?.details : undefined;
   const user = showTurnFailure
     ? s.items.find(
         (item) => item.turnId === turn.id && item.type === "userMessage",
@@ -54,6 +55,12 @@ export function ExecutionError() {
           else set({ error: "" });
         }}
       />
+      {typeof details === "string" && details !== message && (
+        <details key={failureId} className="execution-error-details">
+          <summary>错误详情</summary>
+          <div>{details}</div>
+        </details>
+      )}
     </div>
   );
 }

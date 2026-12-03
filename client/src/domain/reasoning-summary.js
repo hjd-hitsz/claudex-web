@@ -1,4 +1,5 @@
 const summaryTitleLimit = 48;
+export { appendSummary as appendReasoningSummary } from "../../../shared/stream-items.mjs";
 
 // 保留原生摘要的首行标题。完整正文包含过长的标题，以便展开后阅读。
 export function reasoningSummaries(summary = [], expandableSummary = false) {
@@ -24,12 +25,11 @@ export function reasoningSummaries(summary = [], expandableSummary = false) {
   });
 }
 
-export function appendReasoningSummary(summary, index, delta, title) {
-  const result = [...(summary || [])];
-  const previous = result[index];
-  const text =
-    (typeof previous === "string" ? previous : previous?.text || "") + delta;
-  const heading = title || previous?.title;
-  result[index] = heading ? { title: heading, text } : text;
-  return result;
+export function reasoningSections(item) {
+  return [
+    ...reasoningSummaries(item.summary, true),
+    ...(item.content || [])
+      .filter((text) => typeof text === "string" && text.trim())
+      .map((body) => ({ title: "原生思考", body })),
+  ];
 }

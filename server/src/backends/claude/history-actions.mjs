@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { isUserPrompt, visibleSessionMessages } from "./messages.mjs";
+import { claudeDisplayName, claudeForkTitle } from "./title-projection.mjs";
 
 export async function forkHistory(readSession, session, retained) {
   const sourceId = session.nativeSessionId || session.id;
   if (!retained.length)
     return {
       nativeSessionId: randomUUID(),
+      nativeForkTitle: undefined,
       turnIds: {},
       inputTurns: {},
       internalInputIds: {},
@@ -44,8 +46,10 @@ export async function forkHistory(readSession, session, retained) {
     throw new Error("历史分支起点已变化，请刷新后重试");
   if (next && !next.parentUuid)
     throw new Error("Claude 原生历史缺少分支链边界");
+  const title = claudeForkTitle(session);
   const { sessionId } = await readSession("forkSession", sourceId, {
     dir: session.historySearchAll ? undefined : session.cwd,
+    title,
     // A turn may end on an attachment omitted by the SDK's message projection.
     // Its next prompt retains the exact native chain boundary.
     ...(next && { upToMessageId: next.parentUuid }),
@@ -85,6 +89,7 @@ export async function forkHistory(readSession, session, retained) {
   }
   return {
     nativeSessionId: sessionId,
+    nativeForkTitle: claudeDisplayName(session) ? undefined : title,
     initialized: true,
     turnIds,
     inputTurns,
@@ -154,9 +159,10 @@ export function createHistoryActions({
   update,
   readSession,
   notify,
+  names,
 }) {
   return async function revert(params) {
-    const s = await session(params.threadId);
+    const s = await names.refresh(await session(params.threadId));
     const records = await turns(s.id);
     const index = params.beforeTurnId
       ? records.findIndex((turn) => turn.id === params.beforeTurnId)
@@ -184,6 +190,7 @@ export function createHistoryActions({
       active: null,
       queue: [],
     });
+    await names.syncManual(s.id);
     notify("thread/reverted", { threadId: s.id });
     return {};
   };

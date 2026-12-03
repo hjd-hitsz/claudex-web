@@ -1,4 +1,8 @@
 import type { NativeEvent, NativeEventParams } from "./native-protocol.d.mts";
+import {
+  applyTextDelta,
+  canStreamItem,
+} from "../../../../shared/stream-items.mjs";
 
 type StreamingItem = NonNullable<NativeEventParams["item"]> & {
   turnId: string;
@@ -38,28 +42,28 @@ export function createStreamingMessages() {
       if (!messages || messages.turnId !== turnId || !messages.items.size)
         return;
       // Codex 接收中途输入时，已取消的正文流可能缺少完成事件。
-      threads.delete(threadId);
-      return [...messages.items.keys()];
+      const discarded = [...messages.items.values()]
+        .filter(({ type }) => type === "agentMessage")
+        .map(({ id }) => id);
+      for (const id of discarded) messages.items.delete(id);
+      return discarded.length ? discarded : undefined;
     }
     if (!turnId) return;
     const items =
       messages?.turnId === turnId
         ? messages.items
         : new Map<string, StreamingItem>();
-    if (method === "item/started" && item?.type === "agentMessage") {
+    if (method === "item/started" && item && canStreamItem(item.type)) {
       items.set(item.id, { ...item, turnId });
-    } else if (
-      method === "item/agentMessage/delta" &&
-      itemId &&
-      typeof delta === "string"
-    ) {
-      const message = items.get(itemId) ?? {
-        id: itemId,
+    } else if (itemId && typeof delta === "string") {
+      const updated = applyTextDelta(items.get(itemId), method, {
+        ...params,
+        itemId,
         turnId,
-        type: "agentMessage",
-        text: "",
-      };
-      items.set(itemId, { ...message, text: (message.text ?? "") + delta });
+        delta,
+      });
+      if (!updated) return;
+      items.set(itemId, updated as StreamingItem);
     } else return;
     if (messages?.items !== items) threads.set(threadId, { turnId, items });
   }

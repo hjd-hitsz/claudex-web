@@ -1,16 +1,10 @@
 import { historyIsIdle, readCachedPrefix } from "./history-load-cache.js";
 import { settledHistoryLength } from "../domain/history-prefix.js";
-import { readThreadHistory } from "../domain/thread-history.js";
+import {
+  readHistoryPage,
+  readThreadHistory,
+} from "../domain/thread-history.js";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
-
-function readHistoryPage(rpc, method, params) {
-  const streaming =
-    !params.cursor && resourceTarget(params.threadId).backendId === "codex";
-  return rpc(method, {
-    ...params,
-    ...(streaming && { includeStreaming: true }),
-  });
-}
 
 export function historyPageReader({ rpc, get, set, current, firstPage }) {
   return async (method, params) => {

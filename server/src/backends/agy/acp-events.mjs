@@ -91,6 +91,13 @@ export function flushAcpMessage(activity, emit) {
   activity.pendingMessage = undefined;
 }
 
+export function acpStreamingItems(activity) {
+  if (!activity) return [];
+  return [activity.thought, activity.message]
+    .filter(Boolean)
+    .map((item) => ({ ...item, turnId: activity.turn.id }));
+}
+
 function toolResult(update, previous) {
   const content = update.content?.flatMap((part) => {
     if (part.content?.type === "text" && !part.content.text) return [];

@@ -239,6 +239,7 @@ export function createApplication() {
   }
   const messages = createMessages({
     setThreadMode: store.setThreadMode,
+    setStreamingItems: store.setStreamingItems,
     get,
     set,
     rpc,

@@ -34,7 +34,11 @@ export function createClaudeAdapter({
   const compactions = createCompactions(broadcast);
   const workspace = sharedWorkspace || createWorkspace({ broadcast });
   const notify = (method, params) => broadcast({ method, params });
-  const names = createClaudeSessionNames({ storage, readSession, notify });
+  const names = createClaudeSessionNames({
+    storage,
+    readSession,
+    notify,
+  });
   const runtime = createClaudeRuntime({
     backend,
     storage,
@@ -43,6 +47,7 @@ export function createClaudeAdapter({
     compactions,
     questions,
     observeTranscript: names.observe,
+    syncManualName: names.syncManual,
     async observeMessage(threadId, message) {
       if (!isClaudeCompaction(message)) return;
       try {
@@ -353,6 +358,7 @@ export function createClaudeAdapter({
       try {
         version = await runtime.check();
         await runtime.recover();
+        await names.syncPending((id) => runtime.running.has(id));
         for (const [id, s] of Object.entries((await storage.read()).sessions))
           if (s.compaction) {
             const entry = ["starting", "running"].includes(s.compaction.status)

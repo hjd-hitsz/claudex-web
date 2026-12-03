@@ -20,6 +20,7 @@ export function Message({
   complete = item.status === "completed",
   cwd,
   focusComposer,
+  threadId,
 }) {
   if (item.type === "delegationResult")
     return <DelegationResult item={item} readOnly={readOnly} />;
@@ -112,7 +113,7 @@ export function Message({
         </MessageAnnotations>
       </article>
     );
-  return <Activity item={item} cwd={cwd} />;
+  return <Activity item={item} cwd={cwd} threadId={threadId} />;
 }
 export function ReplyActions({ item }) {
   return (

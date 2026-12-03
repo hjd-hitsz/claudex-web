@@ -2,6 +2,50 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAppState } from "../src/application/state.js";
 
+test("密集流式增量按帧发布，切换会话立即发布且清除待处理帧", (t) => {
+  const frames = new Map();
+  let frameId = 0;
+  const request = globalThis.requestAnimationFrame;
+  const cancel = globalThis.cancelAnimationFrame;
+  const storage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  globalThis.requestAnimationFrame = (publish) => {
+    frames.set(++frameId, publish);
+    return frameId;
+  };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  t.after(() => {
+    globalThis.requestAnimationFrame = request;
+    globalThis.cancelAnimationFrame = cancel;
+    globalThis.localStorage = storage;
+  });
+  const app = createAppState();
+  const seen = [];
+  app.subscribe(() => seen.push(app.sharedSnapshot().items));
+  for (let n = 1; n <= 250; n++) {
+    app.setStreamingItems([{ id: "a", text: "字".repeat(n) }]);
+  }
+  assert.equal(app.get().items[0].text.length, 250);
+  assert.deepEqual(app.sharedSnapshot().items, []);
+  assert.equal(frames.size, 1);
+  assert.deepEqual(seen, []);
+  const publish = frames.get(frameId);
+  frames.delete(frameId);
+  publish();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][0].text.length, 250);
+
+  app.setStreamingItems([{ id: "a", text: "A 最后一段" }]);
+  app.set({ current: { id: "a" }, active: {} });
+  assert.equal(frames.size, 0);
+  assert.equal(seen.at(-1)[0].text, "A 最后一段");
+
+  app.setStreamingItems([{ id: "a", text: "A 仍在运行" }]);
+  app.set({ current: { id: "b" }, items: [{ id: "b", text: "B 的正文" }] });
+  assert.equal(frames.size, 0);
+  assert.deepEqual(seen.at(-1), [{ id: "b", text: "B 的正文" }]);
+});
+
 test("状态实例相互隔离，草稿只通知草稿订阅者，取消订阅后停止通知", (t) => {
   const previous = globalThis.localStorage;
   const storage = new Map();

@@ -1,6 +1,6 @@
-import React, { useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, LoaderCircle } from "lucide-react";
-import { rpc, useStore } from "../../store.js";
+import { onEvent, rpc, useStore } from "../../store.js";
 import { useBackgroundPoll } from "./use-background-poll.js";
 import { workspaceDownloadProps } from "../../infrastructure/workspace-files.js";
 import { BackgroundCheckTime } from "./background-check-time.jsx";
@@ -25,6 +25,18 @@ export function BackgroundTaskOutput({ task }) {
   const [retry, setRetry] = useState(0);
   const scroll = useRef(null);
   const status = result?.status || task.status;
+  useEffect(
+    () =>
+      onEvent(({ method, params }) => {
+        if (
+          method === "thread/backgroundTerminals/updated" &&
+          params?.threadId === (task.executionThreadId ?? task.threadId) &&
+          params.taskId === task.id
+        )
+          setRetry((attempt) => attempt + 1);
+      }),
+    [task.executionThreadId, task.threadId, task.id],
+  );
   useBackgroundPoll(
     connected,
     1000,
@@ -61,6 +73,8 @@ export function BackgroundTaskOutput({ task }) {
         </span>
         <div className="background-task-output-actions">
           {result?.exitCode != null && <span>退出码 {result.exitCode}</span>}
+          {result?.logTruncated && <span>原始日志已截断</span>}
+          {result?.truncated && <span>显示最近输出</span>}
           {result?.logPath && (
             <a
               {...workspaceDownloadProps(
@@ -68,7 +82,7 @@ export function BackgroundTaskOutput({ task }) {
                 "background-terminal.log",
               )}
             >
-              完整日志
+              {result.logTruncated ? "已保存日志" : "完整日志"}
             </a>
           )}
         </div>

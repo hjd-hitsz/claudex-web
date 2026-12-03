@@ -1,5 +1,6 @@
 import {
   enrichSessionMessages,
+  enrichSessionTitle,
   readNativeGoalStatus,
   readSessionHistory,
   readSessionTranscript,
@@ -45,6 +46,15 @@ try {
     result = await sdk[operation](...args);
     if (["getSessionMessages", "getSubagentMessages"].includes(operation))
       result = await enrichSessionMessages(operation, args, result);
+    if (operation === "getSessionInfo")
+      result = await enrichSessionTitle(result, args[1], args[2]);
+    if (operation === "listSessions")
+      for (const [index, info] of result.entries())
+        result[index] = await enrichSessionTitle(
+          info,
+          args[0],
+          args[1]?.[info.sessionId],
+        );
   }
   process.stdout.write(JSON.stringify({ result }));
 } catch (error) {

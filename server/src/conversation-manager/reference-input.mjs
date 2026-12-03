@@ -118,9 +118,7 @@ export async function applyReferenceInput(
   };
   for (const { threadId, name } of requested) {
     if (Buffer.byteLength(threadId) > 4096) throw new Error("会话引用地址过长");
-    const displayName = String(name || threadId)
-      .slice(0, 256)
-      .toWellFormed();
+    const displayName = String(name || threadId).toWellFormed();
     const target = await read(displayName, async () => {
       const thread = await conversations.resolve(threadId);
       if (thread.archived) throw new Error(archivedReferenceReason);
@@ -136,7 +134,11 @@ export async function applyReferenceInput(
     if (threadId !== target.threadId) entry.aliases.push(threadId);
     resolved.set(target.threadId, entry);
   }
-  const references = [...resolved.values()];
+  // The inline model context has a byte budget. Errors still identify the full reference.
+  const references = [...resolved.values()].map((reference) => ({
+    ...reference,
+    name: reference.name.slice(0, 256).toWellFormed(),
+  }));
   const available =
     maxContextBytes -
     Buffer.byteLength(formatReferenceContext(references, guidance));
@@ -144,7 +146,7 @@ export async function applyReferenceInput(
   const budget = Math.floor(available / references.length);
   const saved = await Promise.all(
     references.map((reference) =>
-      read(reference.name, () =>
+      read(resolved.get(reference.threadId).name, () =>
         snapshot(conversations.readHistory, reference, budget),
       ),
     ),

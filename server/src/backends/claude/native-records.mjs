@@ -5,6 +5,7 @@ import {
   InMemorySessionStore,
   listSubagents,
 } from "@anthropic-ai/claude-agent-sdk";
+import { isFirstPromptFork } from "./title-projection.mjs";
 
 // SDK 负责记录发现、解析及消息链选择；临时原生快照补回 SessionMessage 省略的生命周期字段。
 async function importTranscripts(sessionId, options, includeSubagents) {
@@ -20,6 +21,26 @@ async function importTranscripts(sessionId, options, includeSubagents) {
     includeSubagents,
   });
   return { store, keys: [...keys.values()] };
+}
+
+export async function enrichSessionTitle(info, options, ignoredTitle) {
+  if (!info) return info;
+  const { sessionId, customTitle, firstPrompt } = info;
+  if (
+    !customTitle ||
+    (customTitle !== ignoredTitle &&
+      !isFirstPromptFork(customTitle, firstPrompt))
+  )
+    return info;
+  // The SDK exposes both title kinds as customTitle, with custom-title first.
+  // A legacy fork label can hide an ai-title in the same transcript.
+  const { store, keys } = await importTranscripts(sessionId, options, false);
+  const key = keys.find((key) => !key.subpath);
+  const entries = key ? store.getEntries(key) : [];
+  const generatedTitle = entries.findLast(
+    (entry) => entry.type === "ai-title" && entry.sessionId === sessionId,
+  )?.aiTitle;
+  return { ...info, generatedTitle };
 }
 
 function requireTranscript(keys) {

@@ -9,9 +9,7 @@
   display: block;
   font-size: 0.923077rem;
   font-weight: 500;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .search-results small {
   display: block;
@@ -51,10 +49,7 @@
   color: var(--muted);
   margin: 0.461538rem 0 0;
   line-height: 1.7;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 .catalog-card > svg {
   color: var(--muted);
@@ -195,6 +190,16 @@
   overflow-wrap: anywhere;
   max-height: 120px;
   overflow: auto;
+}
+.execution-error-details {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.execution-error-details summary {
+  cursor: pointer;
+}
+.execution-error-details > div {
+  white-space: pre-wrap;
 }
 .inline-error {
   margin: 0.769231rem 1.538462rem;

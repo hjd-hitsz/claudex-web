@@ -66,7 +66,8 @@ export type SessionRecord = {
   effort?: QueuedExecution["effort"];
   serviceTier?: string | null;
   name?: string;
-  nameSource?: "prompt" | "manual" | "native";
+  nameSource?: "prompt" | "manual" | "native" | "generated";
+  nameFormat?: "plain";
   historySearchAll?: boolean;
   inputTurns?: Record<string, string>;
   compaction?: {
@@ -157,6 +158,7 @@ export type QueuedInput = QueuedExecution & {
 
 export type ActiveExecution = {
   turn: ExecutionTurn;
+  streamingItems?: Map<string, StreamingItem>;
   queued: Pick<QueuedInput, "review" | "compact" | "peer" | "delegation">;
   query?: Query | null;
   interrupted?: boolean;
@@ -174,6 +176,14 @@ export type ActiveExecution = {
     message: string;
   } | null;
 };
+
+export type StreamingItem = {
+  id: string;
+  turnId: string;
+} & (
+  | { type: "agentMessage" | "plan"; text: string }
+  | { type: "reasoning"; summary: [{ title: string; text: string }] }
+);
 
 export type ExecutionBackend = {
   id: string;
@@ -244,6 +254,7 @@ export type SessionDependencies = {
     ): Promise<unknown>;
   };
   tasks: {
+    agentOutput(threadId: string, toolUseId: string): Promise<void>;
     event(
       threadId: string,
       message: SDKMessage,
@@ -301,6 +312,7 @@ export type RuntimeDependencies = Pick<
   | "callConversationTool"
 > & {
   backend: ExecutionBackend & { stateDir: string };
+  syncManualName?: (threadId: string) => Promise<void>;
   storage: {
     read(): Promise<SavedIndex>;
     update(

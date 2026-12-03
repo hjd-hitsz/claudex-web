@@ -219,3 +219,19 @@ test("完成后再次派发任务恢复运行状态", () => {
     "running",
   );
 });
+test("子代理首屏按快照边界追加重复文字", () => {
+  const item = {
+    id: "same",
+    type: "agentMessage",
+    turnId: "run",
+    text: "哈哈",
+  };
+  const delta = {
+    method: "item/agentMessage/delta",
+    params: { itemId: "same", turnId: "run", delta: "哈" },
+  };
+  assert.deepEqual(
+    mergeAgentHistory([], [delta, delta], { items: [item], eventCount: 1 }),
+    [{ ...item, text: "哈哈哈" }],
+  );
+});

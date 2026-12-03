@@ -24,7 +24,11 @@ import {
 } from "./messages.mjs";
 import { countClaudeCompactions } from "./compaction-count.mjs";
 import { conversationMethods } from "../../../../shared/product-contract.mjs";
-import { createClaudeSessionNames } from "./session-names.mjs";
+import {
+  claudeDisplayName,
+  createClaudeSessionNames,
+} from "./session-names.mjs";
+import { mergeLiveTurn } from "./execution-stream.mjs";
 
 export function createClaudeSessions({
   config,
@@ -39,7 +43,9 @@ export function createClaudeSessions({
   readTokenUsage = async (session) => session.tokenUsage,
 }) {
   runtime.mutating ||= new Set();
-  const history = createHistoryPages(readHistory, page);
+  const history = createHistoryPages(readHistory, page, (id) => [
+    ...(runtime.running.get(id)?.streamingItems?.values() ?? []),
+  ]);
   async function update(id, patch) {
     await storage.update((data) => ({
       ...data,
@@ -62,6 +68,8 @@ export function createClaudeSessions({
           ...parent,
           id,
           name: agent.name,
+          nameSource: "native",
+          nameFormat: "plain",
           parentId,
           parentNativeId:
             agent.parentNativeId || parent.nativeSessionId || parentId,
@@ -76,8 +84,12 @@ export function createClaudeSessions({
     return value;
   }
   function thread(s) {
+    const name = claudeDisplayName(s);
     return {
       ...s,
+      name,
+      titleInput: undefined,
+      nativeForkTitle: undefined,
       queue: undefined,
       turns: undefined,
       active: undefined,
@@ -87,7 +99,7 @@ export function createClaudeSessions({
         !s.agentId &&
         (!s.initialized || Boolean(s.nativeProcess)),
       path: s.archived ? "/archived_sessions/" : "",
-      preview: s.name || "新对话",
+      preview: name || (s.initialized ? "Claude Code 对话" : "新对话"),
     };
   }
   function nativeMessages(s, dir = s.historySearchAll ? undefined : s.cwd) {
@@ -176,6 +188,7 @@ export function createClaudeSessions({
           };
         });
     }
+    mergeLiveTurn(records, byId, runtime.running.get(id)?.turn);
     return {
       turns: records.map((turn, index) => ({ ...turn, turnNumber: index + 1 })),
       compactCount: countClaudeCompactions(messages),
@@ -190,6 +203,7 @@ export function createClaudeSessions({
     running: runtime.running,
     compactions,
     notify,
+    names,
   });
 
   const methods = new Set([
@@ -214,14 +228,14 @@ export function createClaudeSessions({
       const data = await names.catalogue();
       return page(
         Object.values(data.sessions)
+          .map(thread)
           .filter(
             (s) =>
               !s.deleted &&
               Boolean(s.archived) === Boolean(p.archived) &&
               (!p.searchTerm || s.name?.includes(p.searchTerm)),
           )
-          .sort((a, b) => a.updatedAt - b.updatedAt)
-          .map(thread),
+          .sort((a, b) => a.updatedAt - b.updatedAt),
         p,
       );
     }
@@ -245,7 +259,9 @@ export function createClaudeSessions({
         providerId: s.providerId,
         effort: s.effort,
         serviceTier: s.serviceTier,
-        name: s.name,
+        name: claudeDisplayName(s),
+        nameSource: s.nameSource,
+        nameFormat: "plain",
         forkedFromId: s.id,
         createdAt: now,
         updatedAt: now,
@@ -308,7 +324,7 @@ export function createClaudeSessions({
       return { delegationMode: p.delegationMode };
     }
     if (["thread/read", "thread/resume"].includes(method)) {
-      const s = await session(p.threadId);
+      const s = await names.refresh(await session(p.threadId));
       const delegationMode = await claudeSecretaryMode(
         s,
         readLegacyDelegationMode,
@@ -336,9 +352,16 @@ export function createClaudeSessions({
     }
     if (["thread/turns/list", "thread/items/list"].includes(method))
       return history.read(method, p);
+    if (method === "thread/name/set") {
+      if (typeof p.name !== "string" || !p.name.trim())
+        throw new Error("请输入对话名称");
+      await names.rename(p.threadId, p.name.trim(), () =>
+        runtime.running.has(p.threadId),
+      );
+      return {};
+    }
     if (
       [
-        "thread/name/set",
         "thread/archive",
         "thread/unarchive",
         "thread/delete",
@@ -359,10 +382,11 @@ export function createClaudeSessions({
           : records.length - 1;
         if (index < 0) throw new Error("分支起点已变化，请刷新历史后重试");
         const retained = records.slice(0, index + 1);
-        const fork = await forkHistory(readSession, s, retained);
+        const source = await names.refresh(s);
+        const fork = await forkHistory(readSession, source, retained);
         const sessionId = fork.nativeSessionId;
         const copy = {
-          ...s,
+          ...source,
           id: sessionId,
           delegationMode,
           ...fork,
@@ -385,40 +409,23 @@ export function createClaudeSessions({
         await update(sessionId, copy);
         return { thread: thread(copy) };
       }
-      if (method === "thread/name/set") {
-        if (typeof p.name !== "string" || !p.name.trim())
-          throw new Error("请输入对话名称");
-        p = { ...p, name: p.name.trim() };
-        if (s.initialized)
-          await readSession(
-            "renameSession",
-            s.nativeSessionId || s.id,
-            p.name,
-            { dir: s.historySearchAll ? undefined : s.cwd },
-          );
-        await update(s.id, { name: p.name, nameSource: "manual" });
-        notify("thread/name/updated", { threadId: s.id, threadName: p.name });
-      } else {
-        const deleted = method === "thread/delete";
-        if (deleted && s.initialized)
-          await readSession("deleteSession", s.nativeSessionId || s.id, {
-            dir: s.historySearchAll ? undefined : s.cwd,
-          });
-        await update(
-          s.id,
-          deleted
-            ? { deleted: true }
-            : { archived: method === "thread/archive" },
-        );
-        notify(
-          deleted
-            ? "thread/deleted"
-            : method === "thread/archive"
-              ? "thread/archived"
-              : "thread/unarchived",
-          { threadId: s.id },
-        );
-      }
+      const deleted = method === "thread/delete";
+      if (deleted && s.initialized)
+        await readSession("deleteSession", s.nativeSessionId || s.id, {
+          dir: s.historySearchAll ? undefined : s.cwd,
+        });
+      await update(
+        s.id,
+        deleted ? { deleted: true } : { archived: method === "thread/archive" },
+      );
+      notify(
+        deleted
+          ? "thread/deleted"
+          : method === "thread/archive"
+            ? "thread/archived"
+            : "thread/unarchived",
+        { threadId: s.id },
+      );
       return {};
     }
 
@@ -429,7 +436,6 @@ export function createClaudeSessions({
     "thread/revert",
     "thread/rollback",
     "thread/fork",
-    "thread/name/set",
     "thread/archive",
     "thread/unarchive",
     "thread/delete",

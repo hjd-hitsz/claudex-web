@@ -15,7 +15,6 @@ import { createBackgroundBatches } from "./background-batches.mjs";
 import { readTaskLog } from "./log.mjs";
 import { validateBackgroundArguments } from "./background-protocol.mjs";
 
-const LOG_LIMIT = 64 * 1024 * 1024;
 const terminal = (job) => job.status !== "running";
 
 export async function createBackgroundJobs({
@@ -129,21 +128,21 @@ export async function createBackgroundJobs({
   async function appendNative(threadId, id, delta) {
     const job = owned(threadId, id);
     if (terminal(job)) return;
-    const size = nativeLogSizes.get(id) ?? 0;
     const bytes = Buffer.from(delta);
-    const remaining = LOG_LIMIT - size;
-    if (bytes.length > remaining) job.logTruncated = true;
-    if (remaining <= 0) return;
-    const output = bytes.subarray(0, remaining);
-    await appendFile(logPath(job), output);
-    nativeLogSizes.set(id, size + output.length);
+    await appendFile(logPath(job), bytes);
+    nativeLogSizes.set(id, (nativeLogSizes.get(id) ?? 0) + bytes.length);
   }
   async function finishNative(threadId, id, item) {
     const job = owned(threadId, id);
     if (job.completedAt || settling.has(id)) return;
     settling.add(id);
     try {
-      if (typeof item.aggregatedOutput === "string")
+      // Some native runtimes return a shorter final snapshot than the stream.
+      if (
+        typeof item.aggregatedOutput === "string" &&
+        Buffer.byteLength(item.aggregatedOutput) >=
+          (nativeLogSizes.get(id) ?? 0)
+      )
         await writeFile(logPath(job), item.aggregatedOutput);
       nativeLogSizes.delete(id);
       job.completedAt = item.completedAtMs ?? now();
@@ -212,8 +211,7 @@ export async function createBackgroundJobs({
         throw error;
       }
       jobs.set(job.id, job);
-      let size = 0,
-        timedOut = false,
+      let timedOut = false,
         processError;
       const log = logFile.createWriteStream();
       log.on("error", (error) => {
@@ -228,10 +226,7 @@ export async function createBackgroundJobs({
       job.pid = child.pid;
       children.set(job.id, child);
       const append = (stream, chunk) => {
-        const bytes = chunk.subarray(0, Math.max(0, LOG_LIMIT - size));
-        size += bytes.length;
-        if (bytes.length < chunk.length) job.logTruncated = true;
-        if (bytes.length && !log.write(bytes)) {
+        if (!log.write(chunk)) {
           stream.pause();
           log.once("drain", () => stream.resume());
         }

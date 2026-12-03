@@ -1,5 +1,6 @@
 import { readRolloutContext } from "../codex/rollout-tools.mjs";
 import { delegationContext } from "./context.mjs";
+import { isTextDelta } from "../../../../shared/stream-items.mjs";
 
 export const agyHistoryMethods = new Set([
   "thread/read",
@@ -17,10 +18,7 @@ const historyEvents = new Set([
   "turn/completed",
   "item/started",
   "item/completed",
-  "item/agentMessage/delta",
-  "item/reasoning/summaryTextDelta",
   "thread/tokenUsage/updated",
-  "item/commandExecution/outputDelta",
 ]);
 
 function visibleItem(item, authorLabel) {
@@ -52,7 +50,7 @@ function visibleTurn(turn, authorLabel) {
 }
 
 export function isDelegationHistoryEvent({ id, method }) {
-  return id === undefined && historyEvents.has(method);
+  return id === undefined && (historyEvents.has(method) || isTextDelta(method));
 }
 
 export function delegationHistoryEvent(task, message) {

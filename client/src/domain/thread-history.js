@@ -1,3 +1,10 @@
+export function readHistoryPage(rpc, method, params) {
+  return rpc(method, {
+    ...params,
+    ...(!params.cursor && { includeStreaming: true }),
+  });
+}
+
 export async function readThreadHistory(
   call,
   threadId,

@@ -16,9 +16,10 @@ import {
 } from "lucide-react";
 import { get, set, openSubAgent } from "../../store.js";
 import { DiffBlock } from "../../ui/diff-block.jsx";
-import { reasoningSummaries } from "../../domain/reasoning-summary.js";
+import { reasoningSections } from "../../domain/reasoning-summary.js";
 import { useSummaryTranslation } from "./use-summary-translation.js";
 import { ActivityContent } from "./activity-content.jsx";
+import { DeferredToolOutput } from "./deferred-tool-output.jsx";
 import {
   activityLabel,
   activityFailed,
@@ -30,7 +31,7 @@ import {
   subAgentAction,
   subAgents,
 } from "../../domain/sub-agents.js";
-export function Activity({ item, cwd }) {
+export function Activity({ item, cwd, threadId }) {
   const [expanded, setOpen] = useState(null);
   const open = expanded ?? activityHasImage(item);
   const working = ["inProgress", "running"].includes(item.status);
@@ -142,6 +143,8 @@ export function Activity({ item, cwd }) {
             ))
           ) : item.type === "plan" ? (
             <RichText text={item.text || ""} cwd={cwd} />
+          ) : item.outputDeferred && threadId ? (
+            <DeferredToolOutput item={item} threadId={threadId} cwd={cwd} />
           ) : (
             <ActivityContent item={item} cwd={cwd} />
           )}
@@ -151,11 +154,9 @@ export function Activity({ item, cwd }) {
   );
 }
 export function Reasoning({ item, cwd, complete = false }) {
-  return reasoningSummaries(item.summary, item.expandableSummary).map(
-    (summary, index) => (
-      <ReasoningPart key={index} {...summary} cwd={cwd} complete={complete} />
-    ),
-  );
+  return reasoningSections(item).map((summary, index) => (
+    <ReasoningPart key={index} {...summary} cwd={cwd} complete={complete} />
+  ));
 }
 export function ReasoningPart({ title, body, cwd, complete = false }) {
   const heading = useSummaryTranslation(title, "title", complete);

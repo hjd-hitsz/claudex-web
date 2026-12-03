@@ -34,7 +34,7 @@ codex mcp add claudex_background -- "$(command -v node)" "$entry" mcp "$state_di
 - `background_start(command, title, check_after_ms, timeout_ms?)` 在当前对话的实际目录执行 shell 命令，返回任务 ID。相同会话的同一工具调用 ID 对应同一任务。必填的 `check_after_ms` 为单次检查的相对时间，范围为 60,000 至 604,800,000 毫秒。可选的 `timeout_ms` 为硬时限，到时终止进程。
 - `background_schedule_check(job_id, check_after_ms)` 为同一对话中仍在运行的任务设置或替换下次检查时间。已接手的 Codex 原生终端使用 `background_list` 返回的任务 ID。检查点触发后，进程继续执行。仍需等待时，模型根据任务阶段、日志和剩余工作重新估算。需要立即了解状态时直接读取任务，60 秒下限用于防止秒级轮询。
 - `background_list()` 列出当前对话的任务、执行状态、已安排的下次检查时间和完成投递状态。
-- `background_read(job_id, offset?)` 读取任务状态、退出码及输出。省略字节偏移时取末尾，从零开始按 `nextOffset` 翻页可读取保留的日志。每页最多 32 KiB，每个任务最多保留 64 MiB；超过上限时记录 `logTruncated`。
+- `background_read(job_id, offset?)` 读取任务状态、退出码及输出。任务输出写入磁盘日志。省略字节偏移时取末尾，从零开始按 `nextOffset` 翻页可读取完整日志，每页最多 32 KiB。旧任务的 `logTruncated` 标识以往只保存了部分输出。
 - `background_cancel(job_id)` 停止 MCP 任务的 Unix 进程组，或调用 Codex 原生终端停止接口，并取消尚未提交的检查及完成通知。网页 `/stop` 可一并停止当前对话的原生终端及 MCP 任务。Claude Code 使用 SDK 的 `stopTask`。
 
 任务服务通过私有目录中的 Unix socket 接受本机同用户请求。目录权限为 0700，socket、任务状态和日志权限为 0600。每个状态目录绑定一个 Codex 后端地址。后台服务可在网页桥接关闭后继续工作。原生终端由 Codex app-server 持有，独立订阅用于防止正常会话卸载。任务服务重启后将遗留的运行记录标为中断。

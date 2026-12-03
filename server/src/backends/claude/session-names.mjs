@@ -1,50 +1,84 @@
 import { watch } from "node:fs";
 import { basename, dirname } from "node:path";
+import {
+  claudeDisplayName,
+  isFirstPromptFork,
+  plainName,
+} from "./title-projection.mjs";
 
-/** @returns {{ name?: string, nameSource?: "prompt" }} */
-export function claudePromptName(session, input) {
-  if (session.name) return {};
+export { claudeDisplayName } from "./title-projection.mjs";
+
+function nativeId(session) {
+  return session.nativeSessionId || session.id;
+}
+
+function hasTranscript(session) {
+  return session?.initialized && !session.deleted && !session.agentId;
+}
+
+function nativeOptions(session) {
+  return { dir: session.historySearchAll ? undefined : session.cwd };
+}
+
+function ignoredTitle(session) {
+  return (
+    session?.nativeForkTitle ||
+    (session?.nameSource === "generated" ? session.name : undefined)
+  );
+}
+
+function nameFromMetadata(info, session) {
+  const { customTitle, firstPrompt, generatedTitle } = info;
+  if (
+    customTitle &&
+    customTitle !== ignoredTitle(session) &&
+    !isFirstPromptFork(customTitle, firstPrompt)
+  )
+    return plainName(customTitle);
+  return plainName(generatedTitle);
+}
+
+function priorNativeIds(session) {
+  return [
+    ...new Set([...(session.nativeAliases || []).toReversed(), session.id]),
+  ].filter((id) => id !== nativeId(session));
+}
+
+function nativeName(session, info, prior) {
+  if (
+    !info ||
+    !hasTranscript(session) ||
+    nativeId(session) !== info.sessionId ||
+    session.nameSource === "manual"
+  )
+    return session;
+  const generated =
+    nameFromMetadata(info, session) ||
+    priorNativeIds(session)
+      .map((id) => prior.get(id))
+      .filter(Boolean)
+      .map((entry) => nameFromMetadata(entry))
+      .find(Boolean);
+  if (!generated) {
+    if (session.nameSource === "native")
+      return { ...session, name: undefined, nameSource: "prompt" };
+    return session;
+  }
+  if (generated === session.name && session.nameSource === "native")
+    return session;
   return {
-    name: input
-      .filter((part) => part.type === "text")
-      .map((part) => part.text)
-      .join(" ")
-      .slice(0, 60),
-    nameSource: "prompt",
+    ...session,
+    name: generated,
+    nameSource: "native",
+    nameFormat: "plain",
+    titleInput: undefined,
+    nativeNamePending: undefined,
   };
-}
-
-function acceptsNativeName(session) {
-  return (
-    session?.initialized &&
-    !session.deleted &&
-    !session.archived &&
-    !session.forkedFromId &&
-    !session.agentId &&
-    (session.nameSource === "prompt" ||
-      (!session.nameSource && !session.name?.trim()))
-  );
-}
-
-function acceptsTitleFrom(session, id) {
-  return (
-    acceptsNativeName(session) && (session.nativeSessionId || session.id) === id
-  );
-}
-
-function nameFromMetadata(info) {
-  return typeof info?.customTitle === "string" ? info.customTitle.trim() : "";
-}
-
-function nativeName(session, info) {
-  const name = nameFromMetadata(info);
-  if (name && acceptsTitleFrom(session, info.sessionId))
-    return { ...session, name, nameSource: "native" };
-  return session;
 }
 
 export function createClaudeSessionNames({ storage, readSession, notify }) {
   const observers = new Map();
+  const writes = new Map();
   let closed = false;
 
   async function commit(change) {
@@ -54,43 +88,139 @@ export function createClaudeSessionNames({ storage, readSession, notify }) {
       const entries = change(current.sessions);
       if (!entries.length) return current;
       for (const [id, next] of entries)
-        if (current.sessions[id] && current.sessions[id].name !== next.name)
-          updates.set(id, next.name);
+        if (
+          current.sessions[id] &&
+          claudeDisplayName(current.sessions[id]) !== claudeDisplayName(next)
+        )
+          updates.set(id, claudeDisplayName(next));
       return {
         ...current,
         sessions: { ...current.sessions, ...Object.fromEntries(entries) },
       };
     });
-    for (const [threadId, threadName] of updates) {
-      observers.get(threadId)?.stop();
+    for (const [threadId, threadName] of updates)
       notify("thread/name/updated", { threadId, threadName });
-    }
     return data;
   }
 
+  async function syncManual(threadId) {
+    const operation = (writes.get(threadId) || Promise.resolve())
+      .then(async () => {
+        const session = (await storage.read()).sessions[threadId];
+        if (!hasTranscript(session) || session.nameSource !== "manual") return;
+        const id = nativeId(session);
+        const options = nativeOptions(session);
+        const info = await readSession("getSessionInfo", id, options);
+        if (info?.customTitle !== session.name)
+          await readSession("renameSession", id, session.name, options);
+        if (session.nativeNamePending)
+          await commit((sessions) => {
+            const current = sessions[threadId];
+            return current &&
+              nativeId(current) === id &&
+              current.name === session.name
+              ? [[threadId, { ...current, nativeNamePending: undefined }]]
+              : [];
+          });
+      })
+      .catch((error) => {
+        console.error("同步 Claude 手动标题失败", error.message);
+      });
+    writes.set(threadId, operation);
+    await operation;
+    if (writes.get(threadId) === operation) writes.delete(threadId);
+  }
+
+  async function rename(threadId, name, isRunning) {
+    await commit((sessions) => {
+      const session = sessions[threadId];
+      if (!session || session.deleted) throw new Error("对话不存在");
+      return [
+        [
+          threadId,
+          {
+            ...session,
+            name,
+            nameSource: "manual",
+            nameFormat: "plain",
+            nativeNamePending: true,
+            titleInput: undefined,
+          },
+        ],
+      ];
+    });
+    if (!isRunning()) await syncManual(threadId);
+  }
+
+  async function refresh(session) {
+    if (!hasTranscript(session) || session.nameSource === "manual")
+      return session;
+    const info = await readSession(
+      "getSessionInfo",
+      nativeId(session),
+      nativeOptions(session),
+      ignoredTitle(session),
+    );
+    return (await project(session, info)).sessions[session.id] ?? session;
+  }
+
+  async function syncPending(isRunning) {
+    for (const session of Object.values((await storage.read()).sessions)) {
+      if (session.nativeNamePending && !isRunning(session.id))
+        await syncManual(session.id);
+    }
+  }
+
+  async function project(session, info) {
+    const prior = new Map();
+    if (info && !nameFromMetadata(info, session)) {
+      for (const id of priorNativeIds(session)) {
+        const entry = await readSession(
+          "getSessionInfo",
+          id,
+          nativeOptions(session),
+        );
+        if (entry) prior.set(id, entry);
+        if (entry && nameFromMetadata(entry)) break;
+      }
+    }
+    return commit((sessions) => {
+      const threadId = session.id;
+      const current = sessions[threadId];
+      const next = nativeName(current, info, prior);
+      return next === current ? [] : [[threadId, next]];
+    });
+  }
+
   async function catalogue() {
-    const [data, native] = await Promise.all([
-      storage.read(),
-      readSession("listSessions", {}),
-    ]);
+    const data = await storage.read();
+    const ignored = Object.fromEntries(
+      Object.values(data.sessions)
+        .filter((session) => ignoredTitle(session))
+        .map((session) => [nativeId(session), ignoredTitle(session)]),
+    );
+    const native = await readSession("listSessions", {}, ignored);
     const nativeById = new Map(native.map((info) => [info.sessionId, info]));
     function changes(sessions) {
       const aliases = new Set();
       const entries = [];
       for (const session of Object.values(sessions)) {
-        const id = session.nativeSessionId || session.id;
+        const id = nativeId(session);
         for (const alias of [id, session.id, ...(session.nativeAliases || [])])
           aliases.add(alias);
-        const updated = nativeName(session, nativeById.get(id));
+        const updated = nativeName(session, nativeById.get(id), nativeById);
         if (updated !== session) entries.push([session.id, updated]);
       }
       for (const info of native) {
         if (aliases.has(info.sessionId)) continue;
+        const title = nameFromMetadata(info);
         entries.push([
           info.sessionId,
           {
             id: info.sessionId,
-            name: info.customTitle || info.summary,
+            name: title || undefined,
+            nameSource: title ? "native" : "prompt",
+            nameFormat: "plain",
             cwd: info.cwd,
             createdAt: (info.createdAt || info.lastModified) / 1000,
             updatedAt: info.lastModified / 1000,
@@ -132,20 +262,21 @@ export function createClaudeSessionNames({ storage, readSession, notify }) {
         do {
           changed = false;
           const session = (await storage.read()).sessions[threadId];
-          if (!acceptsTitleFrom(session, id)) {
+          if (!hasTranscript(session) || nativeId(session) !== id) {
             stop();
             return;
           }
-          const info = await readSession("getSessionInfo", id, {
-            dir: session.historySearchAll ? undefined : session.cwd,
-          });
-          if (active && nameFromMetadata(info)) {
-            await commit((sessions) => {
-              const current = sessions[threadId];
-              const next = nativeName(current, info);
-              return active && next !== current ? [[threadId, next]] : [];
-            });
-            stop();
+          const info = await readSession(
+            "getSessionInfo",
+            id,
+            nativeOptions(session),
+            ignoredTitle(session),
+          );
+          if (!active || !info) continue;
+          if (session.nameSource === "manual") {
+            if (info.customTitle !== session.name) await syncManual(threadId);
+          } else {
+            await project(session, info);
           }
         } while (active && changed);
       } catch (error) {
@@ -159,7 +290,7 @@ export function createClaudeSessionNames({ storage, readSession, notify }) {
     void (async () => {
       const session = (await storage.read()).sessions[threadId];
       if (!active) return;
-      if (!acceptsTitleFrom(session, id)) {
+      if (!hasTranscript(session) || nativeId(session) !== id) {
         stop();
         return;
       }
@@ -179,6 +310,10 @@ export function createClaudeSessionNames({ storage, readSession, notify }) {
   return {
     catalogue,
     observe,
+    refresh,
+    rename,
+    syncManual,
+    syncPending,
     close() {
       closed = true;
       for (const observer of observers.values()) observer.stop();

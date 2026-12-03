@@ -153,7 +153,13 @@ export function agyBackgroundMethods({
           `output-${job.id}.log`,
         );
         const { output, offset } = await readLog(logPath, undefined, 8192);
-        return { ...summary(job), output, logPath, truncated: offset > 0 };
+        return {
+          ...summary(job),
+          output,
+          logPath,
+          truncated: offset > 0,
+          logTruncated: job.logTruncated,
+        };
       },
     ],
     [

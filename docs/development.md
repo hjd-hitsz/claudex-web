@@ -263,6 +263,8 @@ Mermaid 回归先执行 `npm run build`，再运行 `PLAYWRIGHT_MODULE=/path/to/
 
 构建完成后运行 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROME_PATH=/path/to/chromium node tests/browser/terminal.mjs`。浏览器使用临时目录、真实 zsh 和 Python、隔离账户与模拟目录请求，验证五终端、zsh → Python → zsh、不同文件夹对话的隔离及返回恢复、同文件夹对话共用、列表拖动与键盘调宽、面板上边缘拖动调高、尺寸隐藏与刷新恢复、拖动期间卸载清理、双击复位、隐藏与刷新恢复、深浅主题、窄屏侧栏收放，以及 80%、125%、150%、200% 实际页面缩放和 DPR。测试环境需安装 zsh 与 Python。截图和构建来源写入 `.cache/terminal-appearance/after`；旧构建通过 `BROWSER_BEFORE=1 UI_BUILD_DIR=/path/to/dist UI_BUILD_INFO=/path/to/build-info.json BROWSER_OUTPUT_DIR=/path/to/before` 生成修改前对照。临时浏览器配置和 PTY 在退出时清理。
 
+使用相同浏览器环境变量运行 `node tests/browser/terminal-replay.mjs`，以真实 zsh、Bash 和网页桥接验证超过 200,000 字符的输出、浏览器刷新、字节分页和完整日志下载。证据保存在 `.cache/terminal-replay/after`；指定 `TERMINAL_BEFORE_ROOT` 使用含旧服务端与旧静态资源的构建目录执行缺失首标记的对照。
+
 ## 浏览器专项回归
 
 ### 消息区滚动

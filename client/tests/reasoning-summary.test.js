@@ -3,7 +3,17 @@ import assert from "node:assert/strict";
 import {
   reasoningSummaries,
   appendReasoningSummary,
+  reasoningSections,
 } from "../src/domain/reasoning-summary.js";
+
+test("渲染入口提供所有后端的长摘要与原生公开思考全文", () => {
+  const summary = "长摘要。".repeat(100);
+  const body = "原生首段。".repeat(200) + "\n\n原生末段。";
+  assert.deepEqual(reasoningSections({ summary: [summary], content: [body] }), [
+    { title: summary, body: summary },
+    { title: "原生思考", body },
+  ]);
+});
 
 test("完整思考保留单行长正文和段落，并以独立标题展开", () => {
   const body = "这是完整思考正文。".repeat(80) + "\n\n第二段。";

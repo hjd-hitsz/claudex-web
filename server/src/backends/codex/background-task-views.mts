@@ -23,6 +23,7 @@ type Job = {
   exitCode?: number | null;
   nextCheckAt?: number;
   checkDelivery?: string;
+  logTruncated?: boolean;
   native?: { itemId: string; processId: string };
 };
 type CheckReceipt = { id: string; deliveredAt: number };
@@ -202,7 +203,13 @@ function backgroundTaskViews(
         // 查看输出保留原任务服务的完成投递状态。
         const logPath = join(directory, `output-${job.id}.log`);
         const { output, offset } = await readTaskLog(logPath, undefined, 8192);
-        return { ...summary(job), output, logPath, truncated: offset > 0 };
+        return {
+          ...summary(job),
+          output,
+          logPath,
+          truncated: offset > 0,
+          logTruncated: job.logTruncated,
+        };
       },
     ],
     [

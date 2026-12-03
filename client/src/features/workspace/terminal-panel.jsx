@@ -7,7 +7,7 @@ import {
 import { TerminalList } from "./terminal-list.jsx";
 import React, { useState, useEffect, useRef } from "react";
 
-import { X, Plus, TerminalSquare, Trash2 } from "lucide-react";
+import { Download, X, Plus, TerminalSquare, Trash2 } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import {
@@ -21,6 +21,8 @@ import {
   onEvent,
 } from "../../store.js";
 import { IconButton } from "../../ui/primitives.jsx";
+import { createTerminalReplay } from "../../domain/terminal-replay.js";
+import { workspaceDownloadProps } from "../../infrastructure/workspace-files.js";
 function TerminalSession({ processId, active, cwd }) {
   const host = useRef(),
     term = useRef(),
@@ -69,22 +71,27 @@ function TerminalSession({ processId, active, cwd }) {
     f.fit();
     term.current = t;
     fit.current = f;
+    const replay = createTerminalReplay({
+      read: (offset) => rpc("lan/terminal/history", { processId, offset }),
+      write: (data) => t.write(data),
+      reset: () => t.reset(),
+      report: (error) => {
+        if (get().connected && get().terminals[processId]?.running)
+          report(error);
+      },
+    });
     const stop = onEvent((m) => {
       if (
         m.method === "lan/terminalOutput" &&
         m.params.processId === pid.current
       )
-        t.write(
-          Uint8Array.from(atob(m.params.deltaBase64), (c) => c.charCodeAt(0)),
-        );
+        replay.delta(m.params);
       if (
         m.method === "lan/state" &&
         pid.current &&
         m.params.terminals?.[pid.current]
-      ) {
-        t.reset();
-        t.write(m.params.terminals[pid.current].buffer || "");
-      }
+      )
+        replay.snapshot(m.params.terminals[pid.current]);
     });
     t.onData((data) => {
       if (pid.current)
@@ -108,10 +115,11 @@ function TerminalSession({ processId, active, cwd }) {
     observer.current.observe(host.current);
     const existing = get().terminals?.[pid.current];
     if (existing?.running) {
-      t.write(existing.buffer || "");
+      replay.snapshot(existing);
     } else spawn(t, f);
     return () => {
       stop();
+      replay.close();
       observer.current.disconnect();
       t.dispose();
     };
@@ -154,6 +162,7 @@ function FolderTerminals({ cwd }) {
   });
   const ids = sessions.filter((id) => s.terminals[id]?.running !== false);
   const active = ids.includes(selected) ? selected : ids.at(-1);
+  const activeTerminal = s.terminals[active];
   useEffect(() => {
     if (!ids.length) set({ terminalOpen: false });
   }, [ids.length]);
@@ -175,8 +184,24 @@ function FolderTerminals({ cwd }) {
         <span>
           <TerminalSquare size={14} />
           终端
+          {activeTerminal?.historyError && (
+            <small role="status">{activeTerminal.historyError}</small>
+          )}
         </span>
         <div>
+          {activeTerminal?.historyPath && (
+            <a
+              className="icon-button"
+              title="下载完整终端输出"
+              aria-label="下载完整终端输出"
+              {...workspaceDownloadProps(
+                activeTerminal.historyPath,
+                "terminal.log",
+              )}
+            >
+              <Download size={17} />
+            </a>
+          )}
           <IconButton
             icon={Plus}
             title="新建终端"

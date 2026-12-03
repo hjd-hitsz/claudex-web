@@ -6,7 +6,7 @@ import {
 import { spawn } from "node:child_process";
 import { nativeInstructionExcludes } from "./project-instructions.mjs";
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import type { SDKAssistantMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createExecutionStream } from "./execution-stream.mjs";
 import type {
   ExecutionActivity,
   SessionDependencies,
@@ -235,12 +235,12 @@ export async function createExecutionSession({
     },
   });
   const tools = new Map();
-  const stopReasons = new Map<
-    string | undefined,
-    NonNullable<SDKAssistantMessage["message"]["stop_reason"]>
-  >();
+  const { accept, stopReasons } = createExecutionStream({
+    threadId,
+    emit,
+    save,
+  });
   const blockOffsets = new Map<string | undefined, number>();
-  let streamingMessageId: string | undefined;
   const process = Object.assign(activity, {
     query: nativeQuery,
     close() {
@@ -290,11 +290,12 @@ export async function createExecutionSession({
           process.correlatedInput = true;
         await observePeer(message, current());
         process.lastActivityAt = Date.now();
-        if (
-          ("isReplay" in message && message.isReplay) ||
-          ("parent_tool_use_id" in message && message.parent_tool_use_id)
-        )
+        if ("isReplay" in message && message.isReplay) continue;
+        if ("parent_tool_use_id" in message && message.parent_tool_use_id) {
+          if (message.type === "assistant")
+            await tasks.agentOutput(threadId, message.parent_tool_use_id);
           continue;
+        }
         if (commands.accept(message)) continue;
         if (
           message.type === "system" &&
@@ -376,56 +377,8 @@ export async function createExecutionSession({
           };
           emit("lan/executionStatus", { threadId, ...active.status });
         }
-        if (message.type === "stream_event") {
-          const event = message.event;
-          if (event.type === "message_start")
-            streamingMessageId = event.message.id;
-          if (event.type === "message_delta" && event.delta.stop_reason) {
-            stopReasons.set(streamingMessageId, event.delta.stop_reason);
-            if (event.delta.stop_reason === "end_turn") {
-              for (const item of active.turn.items) {
-                if (
-                  item.type !== "agentMessage" ||
-                  !item.id.startsWith(`${streamingMessageId}-`)
-                )
-                  continue;
-                item.type =
-                  active.turn.mode === "plan" ? "plan" : "agentMessage";
-                item.phase = "final_answer";
-                emit("item/completed", { ...params, item: { ...item } });
-              }
-              await save(threadId, (s) => ({
-                ...s,
-                turns: { ...s.turns, [turnId]: active.turn },
-              }));
-            }
-          }
-          if (event.type === "content_block_delta" && streamingMessageId) {
-            if (active.status) {
-              active.status = null;
-              emit("lan/executionStatus", { ...params, kind: "working" });
-            }
-            if (event.delta.type === "text_delta")
-              emit(
-                active.turn.mode === "plan"
-                  ? "item/plan/delta"
-                  : "item/agentMessage/delta",
-                {
-                  ...params,
-                  itemId: `${streamingMessageId}-${event.index}`,
-                  delta: event.delta.text,
-                },
-              );
-            if (event.delta.type === "thinking_delta")
-              emit("item/reasoning/summaryTextDelta", {
-                ...params,
-                itemId: `${streamingMessageId}-${event.index}`,
-                summaryIndex: 0,
-                summaryTitle: "思考",
-                delta: event.delta.thinking,
-              });
-          }
-        }
+        if (message.type === "stream_event")
+          await accept(message.event, active);
         const finalMessage =
           message.type === "user" &&
           (!message.uuid || !active.inputIds.has(message.uuid))
@@ -462,6 +415,7 @@ export async function createExecutionSession({
             const prior = active.turn.items.findIndex((i) => i.id === item.id);
             if (prior >= 0) active.turn.items[prior] = item;
             else active.turn.items.push(item);
+            active.streamingItems?.delete(item.id);
             emit("item/completed", { ...params, item });
           }
           await save(threadId, (s) => ({

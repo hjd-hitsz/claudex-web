@@ -4,6 +4,52 @@ import { readThreadHistory } from "../src/domain/thread-history.js";
 import { createThreadHistoryLoader } from "../src/application/history-page.js";
 import { resourceId } from "../../shared/backend-identity.mjs";
 
+test("Claude 首屏用实时快照补齐正文前缀，旧页保留后续增量", async () => {
+  const threadId = resourceId("claude", "restored");
+  const turnId = "active";
+  const id = "stream";
+  const partial = { id, turnId, type: "agentMessage", streaming: true };
+  let state = { connected: true, current: { id: threadId }, items: [] };
+  const recent = Promise.withResolvers();
+  const older = Promise.withResolvers();
+  const loadHistory = createThreadHistoryLoader({
+    rpc: (_method, { cursor, includeStreaming }) => {
+      assert.equal(includeStreaming, cursor ? undefined : true);
+      return cursor ? older.promise : recent.promise;
+    },
+    get: () => state,
+    set: (patch) => (state = { ...state, ...patch }),
+    transport: {},
+    getConnectionRevision: () => 1,
+    historyRevision: () => 1,
+    opening: () => 1,
+  });
+  const first = Promise.withResolvers();
+  const reading = loadHistory(1, { onFirstPage: first.resolve });
+  state.items = [{ ...partial, text: "后半句" }];
+  recent.resolve({
+    data: ["active", "previous"].map((id) => ({
+      item: { id, type: "userMessage" },
+      turnId: id,
+    })),
+    streamingMessages: [
+      { id, turnId, type: partial.type, text: "开头和后半句" },
+    ],
+    nextCursor: "older",
+  });
+  await first.promise;
+  assert.deepEqual(state.items.at(-1), { ...partial, text: "开头和后半句" });
+  const completed = {
+    ...partial,
+    text: "开头和后半句以及后来增量",
+    streaming: false,
+  };
+  state.items = [...state.items.slice(0, -1), completed];
+  older.resolve({ data: [], nextCursor: null });
+  await reading;
+  assert.deepEqual(state.items.at(-1), completed);
+});
+
 test("Claude 完整历史移除整理轮次的旧代理卡，保留分页期间的新事件", async () => {
   const ghost = {
     id: "old-summary-agent",

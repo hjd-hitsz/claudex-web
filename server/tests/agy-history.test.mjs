@@ -13,6 +13,7 @@ import {
 } from "../src/backends/agy/archived-tool-output.mjs";
 import {
   findAgyToolResults,
+  readAgyToolItems,
   restoreAgyToolResults,
 } from "../src/backends/agy/tmp_function/history-tool-results.mjs";
 import {
@@ -208,6 +209,15 @@ test("已归档的 agy SQLite 保留工具全文，历史卡片引用原生调�
     text: payload,
   });
   assert.equal(item.resultStatus.status, "available");
+  assert.equal(item.outputDeferred, true);
+  const fullPage = readAgyToolItems(
+    { nativeId, turns: [turn("archived", [item])] },
+    { turnId: "archived", itemIds: [callId] },
+    { home: directory },
+  );
+  assert.equal(fullPage.data[0].item.result.content[0].text, payload);
+  assert.equal(fullPage.data[0].item.outputDeferred, false);
+  assert.equal(item.outputDeferred, true);
   const locked = new DatabaseSync(join(archive, nativeId + ".db"));
   try {
     locked.exec("BEGIN EXCLUSIVE");

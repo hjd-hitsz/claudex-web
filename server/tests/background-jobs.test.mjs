@@ -72,6 +72,47 @@ test("后台任务按调用去重、按对话隔离，并完整读取 UTF-8 分�
   assert.equal(f.jobs.list()[0].status, "succeeded");
 });
 
+test("真实后台命令跨过旧磁盘上限后仍保存首尾，原生结算保留较长增量", async (t) => {
+  const f = await fixture(t);
+  const bytes = 64 * 1024 * 1024 + 4096;
+  const { job } = await f.start(
+    "long-log",
+    `
+    const { writeSync } = require("node:fs");
+    writeSync(1, "BACKGROUND-BEGIN\\n");
+    const block = Buffer.alloc(4096, "x");
+    for (let offset = 0; offset < ${bytes}; offset += block.length)
+      writeSync(1, block);
+    writeSync(1, "\\nBACKGROUND-END\\n");
+  `,
+  );
+  assert.equal((await f.done(job.id)).status, "succeeded");
+  const head = await f.jobs.read("thread-a", job.id, 0);
+  const tail = await f.jobs.read("thread-a", job.id);
+  assert.match(head.output, /^BACKGROUND-BEGIN\n/);
+  assert.match(tail.output, /\nBACKGROUND-END\n$/);
+  assert.equal(
+    tail.bytes,
+    bytes + Buffer.byteLength("BACKGROUND-BEGIN\n\nBACKGROUND-END\n"),
+  );
+  assert.equal(tail.job.logTruncated, false);
+
+  const native = await f.jobs.registerNative("thread-a", "native-turn", {
+    id: "native-item",
+    command: "native shell",
+  });
+  await f.jobs.appendNative("thread-a", native.id, "BACKGROUND-BEGIN\n");
+  await f.jobs.appendNative("thread-a", native.id, "BACKGROUND-END\n");
+  await f.jobs.finishNative("thread-a", native.id, {
+    status: "completed",
+    aggregatedOutput: "BACKGROUND-END\n",
+  });
+  assert.equal(
+    (await f.jobs.read("thread-a", native.id, 0)).output,
+    "BACKGROUND-BEGIN\nBACKGROUND-END\n",
+  );
+});
+
 test("失败、超时、取消和服务停止均持久保存，并取消指定任务的自动续跑", async (t) => {
   const f = await fixture(t);
   const failed = await f.start(

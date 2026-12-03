@@ -28,7 +28,7 @@ import { Message, ReplyActions } from "./message.jsx";
 import { Question } from "./questions.jsx";
 import { ProcessGroup } from "./process-group.jsx";
 const EMPTY_ITEMS = [];
-export function ReadOnlyConversation({ items, cwd, turns }) {
+export function ReadOnlyConversation({ items, cwd, turns, threadId }) {
   const annotations = annotationContexts(items);
   const groups = conversationGroups(items, [], turns);
   return groups.map((group) =>
@@ -44,6 +44,7 @@ export function ReadOnlyConversation({ items, cwd, turns }) {
         annotations={annotations}
         readOnly
         cwd={cwd}
+        threadId={threadId}
       />
     ) : group.type === "message" ? (
       <Message
@@ -52,6 +53,7 @@ export function ReadOnlyConversation({ items, cwd, turns }) {
         annotations={annotations.get(group.item.id)}
         readOnly
         cwd={cwd}
+        threadId={threadId}
       />
     ) : null,
   );
@@ -279,6 +281,7 @@ export function Conversation({ children, footer, focusComposer }) {
                         }
                         annotations={annotations.get(group.item.id)}
                         focusComposer={focusComposer}
+                        threadId={s.current?.id}
                       />
                     )}
                     {turnId && lastGroups.get(turnId) === group.id && (

@@ -67,6 +67,7 @@ const columns = [
 ];
 const noBody = { status: "empty", error: "原生工具记录没有正文" };
 const notFound = { status: "notFound", error: "原生历史中找不到该工具结果" };
+const previewSize = 4000;
 
 export function findAgyToolResults(
   callIds,
@@ -106,10 +107,12 @@ export function findAgyToolResults(
                     status: "available",
                     nativeId: id,
                     tool,
-                    text:
-                      text.length > limit
-                        ? text.slice(0, limit).toWellFormed() + "…"
-                        : text,
+                    ...(text.length > limit
+                      ? {
+                          truncated: true,
+                          text: text.slice(0, limit).toWellFormed() + "…",
+                        }
+                      : { text }),
                   }
                 : noBody,
             );
@@ -143,10 +146,20 @@ export function restoreAgyToolResults(
         (refresh || !item.resultStatus),
     ),
   );
+  for (const turn of turns)
+    for (const item of turn.items) {
+      const preview = item.result?.content?.[0]?.text;
+      if (
+        item.resultArchive &&
+        preview?.length === previewSize + 1 &&
+        preview.endsWith("…")
+      )
+        item.outputDeferred = true;
+    }
   const results = findAgyToolResults(
     items.map(({ id }) => id),
     nativeIds,
-    { home, limit: 4000 },
+    { home, limit: previewSize },
   );
   for (const item of items) {
     const result = results.get(item.id);
@@ -161,5 +174,43 @@ export function restoreAgyToolResults(
     item.nativeTool = tool;
     item.resultArchive = nativeId;
     item.resultStatus = { status: "available" };
+    if (result.truncated) item.outputDeferred = true;
   }
+}
+
+export function readAgyToolItems(session, { turnId, itemIds }, options) {
+  if (!Array.isArray(itemIds) || itemIds.length < 1 || itemIds.length > 100)
+    throw new Error("请指定 1–100 个条目");
+  const turn = session.turns.find(({ id }) => id === turnId);
+  if (!turn) throw new Error("对话中找不到该轮次");
+  const ids = new Set(itemIds);
+  const items = turn.items.filter(({ id }) => ids.has(id));
+  const archived = items.filter(
+    (item) =>
+      item.type === "mcpToolCall" && (item.resultArchive || !item.result),
+  );
+  const results = findAgyToolResults(
+    archived.map(({ id }) => id),
+    [
+      session.nativeId,
+      session.previousNativeId,
+      ...archived.map(({ resultArchive }) => resultArchive),
+    ].filter(Boolean),
+    options,
+  );
+  return {
+    data: items.map((item) => {
+      const full = results.get(item.id);
+      if (!full) return { turnId, item };
+      if (full.status !== "available") throw new Error(full.error);
+      return {
+        turnId,
+        item: {
+          ...item,
+          outputDeferred: false,
+          result: { content: [{ type: "text", text: full.text }] },
+        },
+      };
+    }),
+  };
 }

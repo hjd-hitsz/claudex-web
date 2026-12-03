@@ -1,6 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { bridge } from "../../tests/helpers/bridge.mjs";
+import { createStreamingMessages } from "../src/backends/codex/streaming-messages.mjs";
+
+test("活动快照保留 Codex 的思考原文、摘要、计划和命令输出", () => {
+  const stream = createStreamingMessages();
+  const input = { threadId: "thread", turnId: "turn" };
+  const delta = (method, itemId, delta, fields) =>
+    stream.event({ method, params: { ...input, itemId, delta, ...fields } });
+  const long = "重复文字和 Unicode 🧪\n".repeat(400);
+  for (const part of [long, "末尾"]) {
+    delta("item/reasoning/textDelta", "reasoning", part, { contentIndex: 0 });
+    delta("item/reasoning/summaryTextDelta", "reasoning", part, {
+      summaryIndex: 1,
+    });
+    delta("item/plan/delta", "plan", part);
+    delta("item/commandExecution/outputDelta", "shell", part);
+  }
+  const [reasoning, plan, shell] = stream.read(input.threadId);
+  assert.equal(reasoning.content[0], long + "末尾");
+  assert.equal(reasoning.summary[1], long + "末尾");
+  assert.equal(plan.text, long + "末尾");
+  assert.equal(shell.aggregatedOutput, long + "末尾");
+});
 
 test("Codex 历史首屏返回同一轮次已收到的未完成正文", async (t) => {
   const app = await bridge(t, (request, socket) => {

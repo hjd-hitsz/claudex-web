@@ -7,7 +7,9 @@ import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { agyPromptBlocks } from "./acp-prompt.mjs";
 import { projectSkills } from "./tmp_function/project-skills.mjs";
+import { readAgyToolItems } from "./tmp_function/history-tool-results.mjs";
 import { visibleAgyItems } from "./acp-messages.mjs";
+import { acpStreamingItems } from "./acp-events.mjs";
 import { createAgyHistoryActions } from "./tmp_function/session-history.mjs";
 import {
   createAgyNativeHistoryActions,
@@ -81,6 +83,7 @@ export function createAgyAdapter({
       return { turns, compactCount: countAgyCompactions(turns) };
     },
     (items, params) => agyPage(items, params, params.sortDirection !== "asc"),
+    (id) => acpStreamingItems(sessions.active.get(id)),
   );
   const { files, offline, online } = createProductMethods({
     config,
@@ -370,6 +373,8 @@ export function createAgyAdapter({
       if (p.includeTurns) result.thread.turns = await readTurns(s.id);
       return result;
     }
+    if (method === "thread/items/read")
+      return readAgyToolItems(await readSession(p.threadId), p);
     if (agyHistoryMethods.has(method)) return history.read(method, p);
     if (!ready) throw new Error(error || "agy ACP 尚未就绪");
     if (method === "thread/start") return create(p);

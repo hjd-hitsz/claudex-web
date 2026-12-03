@@ -7,7 +7,7 @@ import {
   MessageSquare,
 } from "lucide-react";
 
-import { reasoningSummaries } from "../../domain/reasoning-summary.js";
+import { reasoningSections } from "../../domain/reasoning-summary.js";
 import {
   isBackgroundCheck,
   isBackgroundNotice,
@@ -75,9 +75,7 @@ export function ProcessGroup({
       !item.questions?.length,
   );
   const summary =
-    latest?.type === "reasoning"
-      ? reasoningSummaries(latest.summary, latest.expandableSummary).at(-1)
-      : null;
+    latest?.type === "reasoning" ? reasoningSections(latest).at(-1) : null;
   return (
     <div className="process-group">
       {background && (
@@ -137,6 +135,7 @@ export function ProcessGroup({
                     annotations={annotations.get(item.id)}
                     readOnly={readOnly}
                     cwd={cwd}
+                    threadId={threadId}
                   />
                 ),
               )}
@@ -160,6 +159,7 @@ export function ProcessGroup({
               annotations={annotations.get(latest.id)}
               readOnly={readOnly}
               cwd={cwd}
+              threadId={threadId}
             />
           )}
         </div>

@@ -34,6 +34,7 @@ packages/translation-engine/bin/tokenizer-linux-*
 /server/src/backends/codex/requests.mjs
 /server/src/backends/codex/subscriptions.mjs
 /server/src/backends/claude/execution-session.mjs
+/server/src/backends/claude/execution-stream.mjs
 /server/src/backends/claude/hooks.mjs
 /server/src/backends/claude/process-ownership.mjs
 /server/src/backends/claude/model-options.mjs

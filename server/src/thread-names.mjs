@@ -2,7 +2,7 @@ import { readPrompt } from "./prompts.mjs";
 import { tmpdir } from "node:os";
 import WebSocket from "ws";
 
-const instructions = readPrompt("backends/codex/thread-title.md");
+const instructions = readPrompt("backends/thread-title.md");
 
 /**
  * @param {{url: string, version: string, text?: string, model?: string, modelProvider?: string, signal?: AbortSignal, timeout?: number}} options

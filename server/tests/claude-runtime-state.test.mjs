@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createStorage } from "../src/backends/storage.mjs";
@@ -106,6 +106,58 @@ test("后台终端分页查询与停止全部任务跨越100项分页边界", as
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("Claude 原生后台终端结束后公布通知中的完整日志文件", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "claude-task-log-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = join(dir, "native-task.output");
+  await writeFile(log, "HEAD\n" + "x".repeat(16_384) + "\nTAIL\n");
+  let session = { cwd: dir, backgroundTasks: {} };
+  const notifications = [];
+  const tasks = createBackgroundTasks({
+    storage: { read: async () => ({ sessions: { thread: session } }) },
+    save: async (_id, change) => (session = change(session)),
+    emit: (method, params) => notifications.push({ method, params }),
+  });
+  const process = {
+    query: { getTaskOutput: async () => ({ output: "TAIL", truncated: true }) },
+  };
+  await tasks.event(
+    "thread",
+    {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [{ task_id: "shell-1", task_type: "local_bash" }],
+    },
+    process,
+  );
+  const read = () =>
+    tasks.handlers.get("thread/backgroundTasks/read")({
+      threadId: "thread",
+      taskId: "shell-1",
+    });
+  assert.equal((await read()).logPath, undefined);
+  await tasks.event(
+    "thread",
+    {
+      type: "system",
+      subtype: "task_notification",
+      task_id: "shell-1",
+      status: "completed",
+      output_file: log,
+    },
+    process,
+  );
+  const result = await read();
+  assert.equal(result.logPath, log);
+  assert.equal(result.status, "completed");
+  assert.equal(result.truncated, true);
+  assert.match(result.output, /\nTAIL\n$/);
+  assert.deepEqual(notifications.at(-1).params, {
+    threadId: "thread",
+    taskId: "shell-1",
+  });
 });
 
 test("桥接恢复保留不确定输入并暂停持续目标，避免重新执行未确认请求", async () => {

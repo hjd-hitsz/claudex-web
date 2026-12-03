@@ -1,9 +1,11 @@
 import { spawn } from "node-pty";
 import { userInfo } from "node:os";
 import { basename, resolve } from "node:path";
+import { createTerminalHistory } from "./terminal-history.mjs";
 
 export function createTerminals(broadcast) {
   const tasks = new Map();
+  const history = createTerminalHistory();
   let processTimer;
   const emit = (method, params) => broadcast({ method, params });
   const snapshot = () =>
@@ -16,6 +18,11 @@ export function createTerminals(broadcast) {
           processName: t.processName,
           owner: t.owner,
           cwd: t.cwd,
+          ...(t.history && {
+            outputBytes: t.history.length,
+            historyPath: t.history.path,
+          }),
+          ...(t.historyError && { historyError: t.historyError }),
         },
       ]),
     );
@@ -31,6 +38,19 @@ export function createTerminals(broadcast) {
       clearInterval(processTimer);
       processTimer = undefined;
     }
+  }
+  function loseHistory(task, error, processId) {
+    task.history?.close();
+    task.history = null;
+    task.historyError =
+      "完整输出记录不可用（" + (error.code || error.message) + "）";
+    if (processId)
+      emit("lan/terminalUpdated", {
+        processId,
+        processName: task.processName,
+        historyPath: null,
+        historyError: task.historyError,
+      });
   }
   return {
     snapshot,
@@ -67,23 +87,50 @@ export function createTerminals(broadcast) {
           processName: basename(shell),
           owner: web ? "workspace" : undefined,
         };
+        if (web) {
+          try {
+            task.history = history.open();
+          } catch (error) {
+            loseHistory(task, error);
+          }
+        }
         tasks.set(p.processId, task);
         emit("lan/terminalStarted", {
           processId: p.processId,
           processName: task.processName,
           owner: task.owner,
           cwd: task.cwd,
+          ...(task.history && {
+            historyPath: task.history.path,
+            outputBytes: 0,
+          }),
+          ...(task.historyError && { historyError: task.historyError }),
         });
         child.onData((text) => {
           task.buffer = (task.buffer + text).slice(-200000);
+          const bytes = Buffer.from(text);
+          let offset;
+          if (task.history) {
+            try {
+              offset = task.history.append(bytes);
+            } catch (error) {
+              loseHistory(task, error, p.processId);
+            }
+          }
           emit(web ? "lan/terminalOutput" : "command/exec/outputDelta", {
             processId: p.processId,
-            deltaBase64: Buffer.from(text).toString("base64"),
+            deltaBase64: bytes.toString("base64"),
+            ...(offset !== undefined && {
+              offset,
+              outputBytes: offset + bytes.length,
+            }),
           });
         });
         const exited = new Promise((resolve) =>
           child.onExit(({ exitCode }) => {
             task.running = false;
+            task.history?.close();
+            task.history = null;
             updateProcesses();
             emit("lan/terminalExit", { processId: p.processId, exitCode });
             resolve({ exitCode, stdout: "", stderr: "" });
@@ -99,6 +146,11 @@ export function createTerminals(broadcast) {
       }
       const task = tasks.get(p.processId);
       if (!task?.running) throw new Error("终端已结束");
+      if (method === "lan/terminal/history") {
+        if (!task.history)
+          throw new Error(task.historyError || "终端输出记录不可用");
+        return task.history.read(p.offset ?? 0);
+      }
       if (method === "command/exec/write" || method === "lan/terminal/write")
         task.child.write(Buffer.from(p.deltaBase64, "base64").toString());
       else if (
@@ -116,7 +168,12 @@ export function createTerminals(broadcast) {
     },
     close() {
       clearInterval(processTimer);
-      for (const task of tasks.values()) if (task.running) task.child.kill();
+      for (const task of tasks.values()) {
+        task.history?.close();
+        task.history = null;
+        if (task.running) task.child.kill();
+      }
+      history.close();
     },
   };
 }

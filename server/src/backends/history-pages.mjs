@@ -4,7 +4,7 @@ const maximumSnapshots = 8;
 const idleTimeout = 30000;
 const snapshotCursor = /^history:([\da-f-]{36}):(\d+)$/;
 
-export function createHistoryPages(readHistory, page) {
+export function createHistoryPages(readHistory, page, readStreaming) {
   const snapshots = new Map();
   let closed = false;
 
@@ -60,6 +60,11 @@ export function createHistoryPages(readHistory, page) {
         const result = {
           ...page(records, { ...params, cursor: cursor?.[2] ?? params.cursor }),
           ...(compactCount != null && { compactCount }),
+          ...(readStreaming &&
+            params.includeStreaming &&
+            !params.cursor && {
+              streamingMessages: readStreaming(threadId),
+            }),
         };
         if (result.nextCursor)
           return {

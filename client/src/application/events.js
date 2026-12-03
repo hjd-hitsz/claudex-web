@@ -6,7 +6,11 @@ import {
 import { isCompacting, mergeCompactions } from "../domain/compaction.js";
 import { persist } from "../infrastructure/storage.js";
 import { b64decode } from "../domain/format.js";
-import { appendReasoningSummary } from "../domain/reasoning-summary.js";
+import {
+  applyTextDelta,
+  canStreamItem,
+  isTextDelta,
+} from "../../../shared/stream-items.mjs";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
 export function createEvents({
   get,
@@ -138,6 +142,11 @@ export function createEvents({
             processName: p.processName,
             owner: p.owner,
             cwd: p.cwd,
+            ...(p.historyPath && {
+              historyPath: p.historyPath,
+              outputBytes: 0,
+            }),
+            ...(p.historyError && { historyError: p.historyError }),
           },
         },
       });
@@ -148,6 +157,11 @@ export function createEvents({
           [p.processId]: {
             ...get().terminals[p.processId],
             processName: p.processName,
+            ...(p.historyError && {
+              historyError: p.historyError,
+              historyPath: null,
+              outputBytes: undefined,
+            }),
           },
         },
       });
@@ -156,12 +170,16 @@ export function createEvents({
       get().terminals[p.processId]
     ) {
       const t = get().terminals[p.processId];
+      const output = b64decode(p.deltaBase64);
       set({
         terminals: {
           ...get().terminals,
           [p.processId]: {
             ...t,
-            buffer: (t.buffer + b64decode(p.deltaBase64)).slice(-200000),
+            buffer: (t.buffer + output).slice(-200000),
+            ...(Number.isSafeInteger(p.outputBytes) && {
+              outputBytes: p.outputBytes,
+            }),
           },
         },
       });
@@ -375,48 +393,17 @@ export function createEvents({
       messages.put({
         ...p.item,
         turnId: p.turnId,
-        ...(p.item.type === "agentMessage" &&
-          resourceTarget(p.threadId).backendId === "codex" && {
-            streaming: method === "item/started",
-          }),
+        ...(canStreamItem(p.item.type) && {
+          streaming: method === "item/started",
+        }),
         ...(questionId ? { questionId } : {}),
       });
     }
-    if (method === "item/agentMessage/delta" || method === "item/plan/delta") {
-      const i = get().items.find((i) => i.id === p.itemId) || {
-        id: p.itemId,
-        type: method === "item/plan/delta" ? "plan" : "agentMessage",
-        text: "",
-        turnId: p.turnId,
-        ...(method === "item/agentMessage/delta" &&
-          resourceTarget(p.threadId).backendId === "codex" && {
-            streaming: true,
-          }),
-      };
-      messages.put({ ...i, text: i.text + p.delta });
-    }
-    if (method === "item/commandExecution/outputDelta") {
-      const i = get().items.find((i) => i.id === p.itemId);
-      if (i)
-        messages.put({
-          ...i,
-          aggregatedOutput: (i.aggregatedOutput || "") + p.delta,
-        });
-    }
-    if (method === "item/reasoning/summaryTextDelta") {
-      const i = get().items.find((i) => i.id === p.itemId) || {
-        id: p.itemId,
-        type: "reasoning",
-        turnId: p.turnId,
-        summary: [],
-      };
-      const summary = appendReasoningSummary(
-        i.summary,
-        p.summaryIndex,
-        p.delta,
-        p.summaryTitle,
-      );
-      messages.put({ ...i, turnId: p.turnId, summary });
+    if (isTextDelta(method)) {
+      const item = get().items.find(({ id }) => id === p.itemId);
+      const updated = applyTextDelta(item, method, p);
+      if (updated)
+        messages.put({ ...updated, streaming: true }, { streamDelta: true });
     }
   }
   return { handle, closeTerminal };

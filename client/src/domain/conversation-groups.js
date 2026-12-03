@@ -1,4 +1,4 @@
-import { reasoningSummaries } from "./reasoning-summary.js";
+import { reasoningSections } from "./reasoning-summary.js";
 import { asyncQuestionState } from "./question-state.js";
 import { isBackgroundNotice } from "./background-results.js";
 
@@ -74,8 +74,7 @@ export function conversationGroups(items, requests = [], turns = []) {
       requestIds.has(String(item.request.id))
     )
       continue;
-    if (item.type === "reasoning" && !reasoningSummaries(item.summary).length)
-      continue;
+    if (item.type === "reasoning" && !reasoningSections(item).length) continue;
     const question = item.type === "agentMessage" && !!item.questions?.length;
     if (item.type === "agentMessage" && !item.text?.trim() && !question)
       continue;

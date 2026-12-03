@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, LoaderCircle, RefreshCw, Users } from "lucide-react";
 import { onEvent, rpc, useStore } from "../../store.js";
 import { resourceTarget } from "../../../../shared/backend-identity.mjs";
+import { isTextDelta } from "../../../../shared/stream-items.mjs";
 import {
   contextMetrics,
   usageContext,
@@ -17,7 +18,10 @@ import {
 import { ReadOnlyConversation } from "../conversation/conversation.jsx";
 import { IconButton } from "../../ui/primitives.jsx";
 import { reasoningEffortLabels } from "../composer/reasoning-effort.jsx";
-import { readThreadHistory } from "../../domain/thread-history.js";
+import {
+  readHistoryPage,
+  readThreadHistory,
+} from "../../domain/thread-history.js";
 import { delegationLabels } from "../../domain/delegation.js";
 import { DelegationContext } from "../conversation/delegation-context.jsx";
 
@@ -40,6 +44,7 @@ export function SubAgentConversation({ agent, actions }) {
     let cancelled = false;
     let hydrated = false;
     const events = [];
+    let streaming;
     const liveTurns = new Map();
     let snapshotContext;
     let liveUsage;
@@ -103,9 +108,17 @@ export function SubAgentConversation({ agent, actions }) {
         p.item &&
         ["item/started", "item/completed"].includes(method) &&
         subAgents([p.item]).some((entry) => entry.id === agent.id)
-      )
-        loadMessages();
+      ) {
+        if (!delegated && p.item.kind === "completed") {
+          // Claude's final child transcript is available when the parent reports completion.
+          retry((value) => value + 1);
+        } else loadMessages();
+      }
       if (p?.threadId !== agent.id) return;
+      if (!delegated && method === "lan/agents/transcriptUpdated") {
+        retry((value) => value + 1);
+        return;
+      }
       applyContext(method, p);
       if (["turn/started", "turn/completed"].includes(method)) {
         loadMessages();
@@ -122,13 +135,8 @@ export function SubAgentConversation({ agent, actions }) {
         }));
       }
       if (
-        [
-          "item/started",
-          "item/completed",
-          "item/agentMessage/delta",
-          "item/commandExecution/outputDelta",
-          "item/reasoning/summaryTextDelta",
-        ].includes(method)
+        ["item/started", "item/completed"].includes(method) ||
+        isTextDelta(method)
       ) {
         if (!hydrated) events.push({ method, params: p });
         update((previous) => ({
@@ -161,10 +169,22 @@ export function SubAgentConversation({ agent, actions }) {
             itemsView: "notLoaded",
             sortDirection: "desc",
           }),
-          readThreadHistory(rpc, agent.id, {
-            current: () => !cancelled,
-            sortDirection: "asc",
-          }),
+          readThreadHistory(
+            async (method, params) => {
+              const page = await readHistoryPage(rpc, method, params);
+              if (page.streamingMessages)
+                streaming = {
+                  items: page.streamingMessages,
+                  eventCount: events.length,
+                };
+              return page;
+            },
+            agent.id,
+            {
+              current: () => !cancelled,
+              sortDirection: "asc",
+            },
+          ),
         ]);
         if (cancelled) return;
         snapshotContext = {
@@ -176,7 +196,7 @@ export function SubAgentConversation({ agent, actions }) {
             .filter(({ type, id }) => type === "contextCompaction" && id)
             .map(({ id }) => id),
         );
-        const items = mergeAgentHistory(records, events);
+        const items = mergeAgentHistory(records, events, streaming);
         events.length = 0;
         hydrated = true;
         update({
@@ -318,6 +338,7 @@ export function SubAgentConversation({ agent, actions }) {
           items={items}
           cwd={history.thread?.cwd}
           turns={history.turns}
+          threadId={agent.id}
         />
       </div>
     </section>

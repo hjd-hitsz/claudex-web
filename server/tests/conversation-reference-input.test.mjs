@@ -253,3 +253,32 @@ test("旧归档引用在发送和补充时给出具体原因，保留输入且�
       );
   assert.deepEqual(params.input, [part("正文"), mention(legacy)]);
 });
+
+test("长会话引用在读取失败时保留完整名称，模型上下文仍受字节预算约束", async () => {
+  const name = "引用开头" + "长名称".repeat(150) + "引用末尾";
+  const params = { input: [{ ...mention(legacy), name }] };
+  const service = {
+    resolve: async () => ({ threadId: address }),
+    readHistory: async () => {
+      throw new Error("历史暂不可用");
+    },
+  };
+  await assert.rejects(
+    applyReferenceInput(service, "claude", "turn/start", params),
+    {
+      message: `会话引用「${name}」读取失败：历史暂不可用`,
+    },
+  );
+  const loaded = await applyReferenceInput(
+    {
+      ...service,
+      readHistory: async () => ({ turns: [] }),
+    },
+    "claude",
+    "turn/start",
+    params,
+  );
+  const [context] = loaded.input;
+  assert.equal(readReferenceContext(context.text)[0].name, name.slice(0, 256));
+  assert(Buffer.byteLength(context.text) <= 32768);
+});

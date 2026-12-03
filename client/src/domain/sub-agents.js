@@ -1,4 +1,4 @@
-import { appendReasoningSummary } from "./reasoning-summary.js";
+import { applyTextDelta } from "../../../shared/stream-items.mjs";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import { delegationSnippet } from "../../../shared/delivery-summary.mjs";
 
@@ -135,28 +135,7 @@ export function applyAgentEvent(items, method, params) {
   const entries = new Map(items.map((item) => [item.id, item]));
   let item = entries.get(id);
   if (params.item) item = { ...item, ...params.item, turnId: params.turnId };
-  else if (method === "item/agentMessage/delta")
-    item = {
-      ...item,
-      id,
-      turnId: params.turnId,
-      type: "agentMessage",
-      text: (item?.text || "") + params.delta,
-    };
-  else if (item && method === "item/commandExecution/outputDelta")
-    item = {
-      ...item,
-      aggregatedOutput: (item.aggregatedOutput || "") + params.delta,
-    };
-  else if (method === "item/reasoning/summaryTextDelta") {
-    const summary = appendReasoningSummary(
-      item?.summary,
-      params.summaryIndex,
-      params.delta,
-      params.summaryTitle,
-    );
-    item = { ...item, id, turnId: params.turnId, type: "reasoning", summary };
-  }
+  else item = applyTextDelta(item, method, params);
   if (item) entries.set(id, item);
   return [...entries.values()];
 }
@@ -211,12 +190,24 @@ function mergeStreamText(snapshot = "", delta = "") {
   return snapshot + delta;
 }
 
-export function mergeAgentHistory(items, events) {
+export function mergeAgentHistory(items, events, snapshot) {
   const history = new Map(items.map((item) => [item.id, item]));
+  const streamed = new Set();
+  for (const item of snapshot?.items || []) {
+    streamed.add(item.id);
+    history.set(item.id, item);
+  }
   const full = new Set();
   let updates = [];
-  for (const { method, params } of events) {
+  for (const [index, { method, params }] of events.entries()) {
     const id = params.item?.id || params.itemId;
+    if (streamed.has(id)) {
+      if (index >= snapshot.eventCount) {
+        const [updated] = applyAgentEvent([history.get(id)], method, params);
+        history.set(id, updated);
+      }
+      continue;
+    }
     if (params.item) full.add(id);
     if (
       method === "item/commandExecution/outputDelta" &&
@@ -236,6 +227,12 @@ export function mergeAgentHistory(items, events) {
           snapshot.aggregatedOutput,
           update.aggregatedOutput,
         );
+      if (update.content && update.type === "reasoning") {
+        item.content = [...(snapshot.content || [])];
+        update.content.forEach((delta, index) => {
+          item.content[index] = mergeStreamText(item.content[index], delta);
+        });
+      }
       if (update.summary) {
         item.summary = [...(snapshot.summary || [])];
         update.summary.forEach((delta, index) => {

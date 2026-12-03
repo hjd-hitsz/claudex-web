@@ -1,3 +1,5 @@
+import { isAbsolute } from "node:path";
+import { readTaskLog } from "../../../../packages/background-terminal/log.mjs";
 import { page } from "./history.mjs";
 import { createClaudeAgentActivity } from "./agent-activity.mjs";
 import {
@@ -94,7 +96,10 @@ export function createBackgroundTasks({ storage, save, emit }) {
         },
       }));
     } else return;
-    emit("thread/backgroundTerminals/updated", { threadId });
+    emit("thread/backgroundTerminals/updated", {
+      threadId,
+      ...(subtype === "task_notification" && { taskId: message.task_id }),
+    });
   }
   async function records(p) {
     const session = (await storage.read()).sessions[p.threadId];
@@ -160,13 +165,25 @@ export function createBackgroundTasks({ storage, save, emit }) {
       taskId
     ];
     if (!shellTask(task)) throw new Error("该对话中没有此后台任务");
+    const details = {
+      id: taskId,
+      title: task.description || task.summary || "后台终端",
+      status: activeTask(task) ? "running" : task.status,
+    };
+    const logPath = task.output_file;
+    if (typeof logPath === "string" && isAbsolute(logPath)) {
+      try {
+        const { output, offset } = await readTaskLog(logPath, undefined, 8192);
+        return { ...details, output, truncated: offset > 0, logPath };
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+    }
     const query = owners.get(`${threadId}/${taskId}`)?.query;
     if (!query?.getTaskOutput) throw new Error("原生后台终端输出当前不可读取");
     const result = await query.getTaskOutput(taskId);
     return {
-      id: taskId,
-      title: task.description || task.summary || "后台终端",
-      status: activeTask(task) ? "running" : task.status,
+      ...details,
       output: result.output,
       truncated: result.truncated,
     };
@@ -181,8 +198,16 @@ export function createBackgroundTasks({ storage, save, emit }) {
       throw new Error(errors.map((r) => r.reason.message).join("\n"));
     return { stopped: data.length };
   }
+  async function agentOutput(threadId, toolUseId) {
+    const session = (await storage.read()).sessions[threadId];
+    const agent = Object.entries(session?.agents || {}).find(
+      ([, entry]) => entry.toolUseId === toolUseId,
+    );
+    if (agent) emit("lan/agents/transcriptUpdated", { threadId: agent[0] });
+  }
   return {
     event,
+    agentOutput,
     handlers: new Map([
       [
         "thread/backgroundTerminals/list",

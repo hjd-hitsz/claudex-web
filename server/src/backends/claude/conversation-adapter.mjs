@@ -2,6 +2,7 @@ import { formatConversationMessage } from "../../conversation-manager/message.mj
 import { claudeConversationServerName } from "../../conversation-manager/tools.mjs";
 import { nativeProcessesAlive } from "./process-ownership.mjs";
 import { runningBackgroundTask, shellTask } from "./background-tasks.mjs";
+import { claudeDisplayName } from "./session-names.mjs";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,7 +18,7 @@ function managed(session) {
 function descriptor(session) {
   return {
     threadId: session.id,
-    title: session.name || "新对话",
+    title: claudeDisplayName(session) || "新对话",
     cwd: session.cwd,
   };
 }

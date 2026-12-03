@@ -23,6 +23,7 @@ export function createMessages({
   setThreadMode,
   get,
   set,
+  setStreamingItems = (items) => set({ items }),
   rpc,
   transport,
   navigation,
@@ -34,7 +35,7 @@ export function createMessages({
 }) {
   const { report } = feedback;
   const editing = createMessageEditing({ get, set, rpc, navigation });
-  function put(item) {
+  function put(item, { streamDelta = false } = {}) {
     const index = get().items.findIndex((i) => i.id === item.id);
     const items = get().items.slice();
     if (index >= 0 && item.type === "userMessage") {
@@ -51,7 +52,8 @@ export function createMessages({
     }
     if (index < 0) items.push(item);
     else items[index] = { ...items[index], ...item };
-    set({ items });
+    if (streamDelta) setStreamingItems(items);
+    else set({ items });
   }
   function recordInputRequest(request, answers) {
     if (
