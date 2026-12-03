@@ -162,6 +162,7 @@ export function ReasoningPart({ title, body, cwd, complete = false }) {
   const heading = useSummaryTranslation(title, "title", complete);
   const content = useSummaryTranslation(body, "body", complete);
   const [original, setOriginal] = useState(false);
+  const [open, setOpen] = useState(false);
   const canToggle = heading.translated || content.translated;
   const toggle = canToggle ? (
     <button
@@ -182,7 +183,10 @@ export function ReasoningPart({ title, body, cwd, complete = false }) {
   return (
     <>
       {body ? (
-        <details className="activity reasoning-summary">
+        <details
+          className="activity reasoning-summary"
+          onToggle={(event) => setOpen(event.currentTarget.open)}
+        >
           <summary className="activity-summary" title={title}>
             <Brain size={15} />
             <span>{original ? title : heading.text}</span>
@@ -190,18 +194,20 @@ export function ReasoningPart({ title, body, cwd, complete = false }) {
             <ChevronRight className="summary-chevron" size={13} />
             {toggle}
           </summary>
-          <div className="activity-body">
-            <RichText text={original ? body : content.text} cwd={cwd} />
-            {content.error && (
-              <button
-                className="translation-retry"
-                title={content.error}
-                onClick={content.retry}
-              >
-                翻译失败，点击重试
-              </button>
-            )}
-          </div>
+          {open && (
+            <div className="activity-body">
+              <RichText text={original ? body : content.text} cwd={cwd} />
+              {content.error && (
+                <button
+                  className="translation-retry"
+                  title={content.error}
+                  onClick={content.retry}
+                >
+                  翻译失败，点击重试
+                </button>
+              )}
+            </div>
+          )}
         </details>
       ) : (
         <div className="activity reasoning-summary">

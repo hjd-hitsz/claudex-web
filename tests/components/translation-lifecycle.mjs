@@ -51,6 +51,11 @@ export async function testTranslationLifecycle(app) {
       view = create(React.createElement(app.Conversation));
       await delay(150);
     });
+    await act(async () =>
+      view.root
+        .findByProps({ className: "activity reasoning-summary" })
+        .props.onToggle({ currentTarget: { open: true } }),
+    );
     const visible = () => JSON.stringify(view.toJSON());
     assert.equal(batches.length, 0);
     assert.ok(visible().includes("Reviewing local configuration"));

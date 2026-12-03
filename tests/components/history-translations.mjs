@@ -57,6 +57,13 @@ export async function testHistoryTranslations(app) {
         .props.onToggle({ currentTarget: { open: true } }),
     );
     await act(async () => delay(300));
+    await act(async () => {
+      for (const detail of view.root.findAllByProps({
+        className: "activity reasoning-summary",
+      }))
+        if (detail.type === "details")
+          detail.props.onToggle({ currentTarget: { open: true } });
+    });
     for (let index = 0; index < 12; index++)
       assert.ok(JSON.stringify(view.toJSON()).includes(`历史正文 ${index}`));
     assert.ok(
@@ -98,6 +105,13 @@ export async function testHistoryTranslations(app) {
         .findByProps({ className: "process-history" })
         .props.onToggle({ currentTarget: { open: true } }),
     );
+    await act(async () => {
+      for (const detail of view.root.findAllByProps({
+        className: "activity reasoning-summary",
+      }))
+        if (detail.type === "details")
+          detail.props.onToggle({ currentTarget: { open: true } });
+    });
     for (let index = 0; index < 12; index++)
       assert.ok(JSON.stringify(view.toJSON()).includes(`历史正文 ${index}`));
   } finally {
