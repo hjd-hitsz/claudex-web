@@ -1,3 +1,5 @@
+import { createBackgroundSnapshots } from "./background-snapshots.js";
+import { createAgentHistory } from "./agent-history.js";
 import { createGoals } from "./goals.js";
 import { createBackends } from "./backends.js";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
@@ -315,7 +317,20 @@ export function createApplication() {
     p2p,
     resetFeedback: feedback.reset,
   });
+  const agentHistory = createAgentHistory({
+    get,
+    rpc,
+    onEvent,
+    connection: () => transport.connection,
+    peerLink: () => (p2p ? session.p2pToken : null),
+  });
+  const backgroundSnapshots = createBackgroundSnapshots({
+    rpc,
+    resourceScope: agentHistory.resourceScope,
+  });
   return {
+    backgroundSnapshots,
+    agentHistory,
     store,
     rpc,
     onEvent,

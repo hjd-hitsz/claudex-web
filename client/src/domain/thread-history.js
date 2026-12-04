@@ -8,7 +8,12 @@ export function readHistoryPage(rpc, method, params) {
 export async function readThreadHistory(
   call,
   threadId,
-  { current = () => true, sortDirection = "desc", onFirstPage } = {},
+  {
+    current = () => true,
+    sortDirection = "desc",
+    onFirstPage,
+    preferItemPages = false,
+  } = {},
 ) {
   async function pages(method, params, messages, firstPage = onFirstPage) {
     const data = [];
@@ -50,7 +55,10 @@ export async function readThreadHistory(
         sortDirection === "desc" ? page.data.toReversed() : page.data;
       onFirstPage(messages(first));
       if (!page.nextCursor) return messages(first);
-      if (new Set(page.data.map((record) => record.turnId)).size > 1) {
+      if (
+        preferItemPages ||
+        new Set(page.data.map((record) => record.turnId)).size > 1
+      ) {
         const older = [];
         let cursor = page.nextCursor;
         while (cursor) {

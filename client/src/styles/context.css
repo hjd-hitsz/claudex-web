@@ -329,3 +329,24 @@
     width: calc(100% - 40px);
   }
 }
+
+.subagent-errors {
+  flex: 0 0 auto;
+  max-height: 35%;
+  overflow: auto;
+  padding: 0.615385rem 1.230769rem;
+}
+.subagent-errors .subagent-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.615385rem;
+}
+.subagent-errors p {
+  flex: 1;
+  min-width: min(12rem, 100%);
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  color: var(--red);
+}

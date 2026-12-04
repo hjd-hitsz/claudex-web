@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, LoaderCircle } from "lucide-react";
-import { onEvent, rpc, useStore } from "../../store.js";
+import { backgroundSnapshots, onEvent, useStore } from "../../store.js";
 import { useBackgroundPoll } from "./use-background-poll.js";
 import { workspaceDownloadProps } from "../../infrastructure/workspace-files.js";
 import { BackgroundCheckTime } from "./background-check-time.jsx";
@@ -18,12 +18,28 @@ const statuses = {
 
 export function BackgroundTaskOutput({ task }) {
   const { connected } = useStore();
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(
+    () => backgroundSnapshots.peek(backgroundTaskParams(task)) || null,
+  );
+  const finalReads = useRef(0);
+  const owner = backgroundSnapshots.scope(
+    backgroundTaskParams(task),
+    "background-output",
+  );
+  const previousOwner = useRef(owner);
   const [error, setError] = useState("");
   const [following, setFollowing] = useState(true);
   const [frozen, setFrozen] = useState("");
   const [retry, setRetry] = useState(0);
   const scroll = useRef(null);
+  if (previousOwner.current !== owner) {
+    previousOwner.current = owner;
+    finalReads.current = 0;
+    setResult(backgroundSnapshots.peek(backgroundTaskParams(task)) || null);
+    setError("");
+    setFrozen("");
+    setFollowing(true);
+  }
   const status = result?.status || task.status;
   useEffect(
     () =>
@@ -42,21 +58,23 @@ export function BackgroundTaskOutput({ task }) {
     1000,
     async (current) => {
       try {
-        const next = await rpc(
-          "thread/backgroundTasks/read",
-          backgroundTaskParams(task),
-        );
+        const next = await backgroundSnapshots.read(backgroundTaskParams(task));
         if (!current()) return true;
         setResult(next);
         setError("");
-        return next.status !== "running";
+        if (next.nextOffset < next.bytes) return false;
+        if (next.status === "running") {
+          finalReads.current = 0;
+          return false;
+        }
+        return ++finalReads.current >= 3;
       } catch (failure) {
         if (!current()) return true;
         setError(failure.message);
         return true;
       }
     },
-    retry,
+    JSON.stringify([owner, retry]),
   );
   const output = following ? result?.output : frozen;
   useLayoutEffect(() => {

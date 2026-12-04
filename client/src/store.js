@@ -10,6 +10,8 @@ export {
 export { persist } from "./infrastructure/storage.js";
 const application = createApplication();
 export const {
+  agentHistory,
+  backgroundSnapshots,
   activateBackend,
   selectModelChoice,
   selectProvider,

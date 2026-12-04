@@ -1,6 +1,10 @@
 import { useMemo, useState } from "react";
 import { backgroundCheckKey } from "../../domain/background-results.js";
-import { refreshBackgroundResults, rpc } from "../../store.js";
+import {
+  backgroundSnapshots,
+  refreshBackgroundResults,
+  rpc,
+} from "../../store.js";
 import { useBackgroundPoll } from "./use-background-poll.js";
 import {
   backgroundTaskKey,
@@ -17,9 +21,13 @@ const empty = {
 };
 
 export function useBackgroundTasks(threadId, enabled) {
+  const owner = backgroundSnapshots.scope(
+    { threadId, includeRelated: true },
+    "background-list",
+  );
   const scope = useMemo(
     () => ({ seen: new Set(), watched: new Set() }),
-    [threadId],
+    [threadId, owner],
   );
   const [snapshot, setSnapshot] = useState({ ...empty, scope });
   const state = snapshot.scope === scope ? snapshot : empty;
@@ -42,7 +50,7 @@ export function useBackgroundTasks(threadId, enabled) {
           checks = [],
           error,
           status,
-        } = await rpc("thread/backgroundTasks/list", {
+        } = await backgroundSnapshots.list({
           threadId,
           includeRelated: true,
         });
