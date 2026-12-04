@@ -114,17 +114,19 @@ export function createClaudeSessions({
   async function readHistory(id) {
     let s = await session(id);
     const dir = s.historySearchAll ? undefined : s.cwd;
-    if (s.agentId)
+    if (s.agentId) {
+      const { messages, revision, baseRevisions } = await readSession(
+        "getSubagentHistory",
+        s.parentNativeId || s.parentId,
+        s.agentId,
+        { dir },
+      );
       return {
-        turns: agentTurns(
-          await readSession(
-            "getSubagentMessages",
-            s.parentNativeId || s.parentId,
-            s.agentId,
-            { dir },
-          ),
-        ),
+        turns: agentTurns(messages),
+        revision,
+        baseRevisions,
       };
+    }
     const { messages, agents: nativeAgents } = s.initialized
       ? await readSession("getSessionHistory", s.nativeSessionId || id, {
           dir,

@@ -1,3 +1,4 @@
+import { checkRequestLifetime } from "../cancelled-request.mjs";
 import { findCli } from "../cli-installation.mjs";
 import net from "node:net";
 import type { Socket } from "node:net";
@@ -465,6 +466,7 @@ export function createClaudeWorkerAdapter<Client>({
             message.params?.threadId,
             request,
           );
+        checkRequestLifetime(client);
         const response = await request({ kind: "rpc", message });
         if (response) send(client, response);
       } catch (error) {

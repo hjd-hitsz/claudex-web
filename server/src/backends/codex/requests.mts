@@ -201,6 +201,7 @@ export function createRequestHandler({
         }
         return;
       }
+      client.signal?.throwIfAborted();
       const id = transport.nextId();
       let forwarded = JSON.stringify({ ...message, id });
       if (Buffer.byteLength(forwarded) > MAX_RPC_MESSAGE_BYTES)

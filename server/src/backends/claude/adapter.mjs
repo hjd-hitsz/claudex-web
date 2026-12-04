@@ -428,6 +428,7 @@ export function createClaudeAdapter({
     close() {
       ready = false;
       sessions.close();
+      readSession.close?.();
       names.close();
       account.close();
       catalogue.close();

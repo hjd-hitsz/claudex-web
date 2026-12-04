@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { applyReferenceInput } from "../conversation-manager/reference-input.mjs";
 import { createBackendRequests } from "./manager-requests.mjs";
 import { resolveNativeSecretaryRole } from "./delegation/settings.mjs";
@@ -105,22 +106,25 @@ export function createBackendManager({
     (id, method, params) => call(instance(id), method, params),
   );
   const publicBackends = () =>
-    [...instances.values()].map(({ backend, adapter, error }) => ({
-      ...backend,
-      ...(backend.type === "codex" && {
-        backgroundTerminalAvailable: background.available,
+    [...instances.values()].map(
+      ({ backend, adapter, error, historyIdentity }) => ({
+        historyIdentity,
+        ...backend,
+        ...(backend.type === "codex" && {
+          backgroundTerminalAvailable: background.available,
+        }),
+        installation: {
+          ...cli.state(backend.id),
+          installing: installationJobs.has(backend.id),
+          installError:
+            installationErrors.get(backend.id) ||
+            cli.state(backend.id).installError,
+        },
+        ready: Boolean(adapter?.ready),
+        capabilities: adapter?.capabilities || {},
+        error: error || adapter?.state().params.error || null,
       }),
-      installation: {
-        ...cli.state(backend.id),
-        installing: installationJobs.has(backend.id),
-        installError:
-          installationErrors.get(backend.id) ||
-          cli.state(backend.id).installError,
-      },
-      ready: Boolean(adapter?.ready),
-      capabilities: adapter?.capabilities || {},
-      error: error || adapter?.state().params.error || null,
-    }));
+    );
   function state() {
     const states = [...instances.values()]
       .filter((i) => i.adapter)
@@ -173,7 +177,14 @@ export function createBackendManager({
     if (!closed) broadcast(state());
   }
   async function install(backend) {
-    const entry = { backend, adapter: null, error: null, proxies: new Map() };
+    const entry = {
+      backend,
+      adapter: null,
+      error: null,
+      proxies: new Map(),
+      historyIdentity: randomUUID(),
+      historyReady: false,
+    };
     instances.set(backend.id, entry);
     const deps = bindConversationTools(
       conversations,
@@ -218,6 +229,9 @@ export function createBackendManager({
         broadcast(message) {
           if (instances.get(backend.id) !== entry || closed) return;
           if (message.method === "lan/state") {
+            if (message.params.ready && !entry.historyReady)
+              entry.historyIdentity = randomUUID();
+            entry.historyReady = Boolean(message.params.ready);
             conversations?.connectionState?.(backend, message.params.ready);
             if (entry.adapter?.ready) entry.error = null;
             usageReconciliation.start(entry);

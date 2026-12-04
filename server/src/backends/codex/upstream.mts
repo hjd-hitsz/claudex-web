@@ -26,7 +26,11 @@ export function hasResumeTarget(params?: NativeParams): params is ResumeParams {
   return typeof params?.threadId === "string";
 }
 
-export type CodexClient = { readyState: number; readOnly?: boolean };
+export type CodexClient = {
+  readyState: number;
+  readOnly?: boolean;
+  signal?: AbortSignal;
+};
 
 type PendingCall = ResumeState & {
   timer: ReturnType<typeof setTimeout>;

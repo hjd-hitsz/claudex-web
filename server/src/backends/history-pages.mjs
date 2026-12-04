@@ -41,14 +41,15 @@ export function createHistoryPages(readHistory, page, readStreaming) {
         method,
         sortDirection,
         history: Promise.resolve(readHistory(threadId)).then((history) => {
-          const { turns, compactCount } = Array.isArray(history)
-            ? { turns: history }
-            : history;
+          const { turns, compactCount, revision, baseRevisions } =
+            Array.isArray(history) ? { turns: history } : history;
           return method === "thread/items/list"
             ? {
                 records: turns.flatMap((turn) =>
                   (turn.items || []).map((item) => ({ turnId: turn.id, item })),
                 ),
+                revision,
+                baseRevisions,
               }
             : { records: turns, compactCount };
         }),
@@ -56,16 +57,37 @@ export function createHistoryPages(readHistory, page, readStreaming) {
       if (!cached) id = randomUUID();
       retain(id, snapshot);
       try {
-        const { records, compactCount } = await snapshot.history;
+        const { records, compactCount, revision, baseRevisions } =
+          await snapshot.history;
         const result = {
           ...page(records, { ...params, cursor: cursor?.[2] ?? params.cursor }),
           ...(compactCount != null && { compactCount }),
+          ...(revision && {
+            historyRevision: revision,
+            historyBaseRevisions: baseRevisions,
+          }),
           ...(readStreaming &&
             params.includeStreaming &&
             !params.cursor && {
               streamingMessages: readStreaming(threadId),
             }),
         };
+        if (method === "thread/turns/list" && params.itemsView === "notLoaded")
+          result.data = result.data.map((turn) => ({
+            ...turn,
+            items: [],
+            itemsView: "notLoaded",
+          }));
+        if (
+          revision &&
+          !params.cursor &&
+          params.knownRevision === revision &&
+          !result.streamingMessages?.length
+        ) {
+          result.data = [];
+          result.nextCursor = null;
+          result.notModified = true;
+        }
         if (result.nextCursor)
           return {
             ...result,

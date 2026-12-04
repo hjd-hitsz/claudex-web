@@ -1,40 +1,14 @@
-import { access } from "node:fs/promises";
-import { resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { readExecutionDocument } from "../../../packages/background-terminal/delegation-documents.mjs";
 import { decodeRuntimeDocument } from "./runtime-codec.mjs";
+const decoded = new WeakMap();
 
 export async function readRuntimeDocument(path, ledgerPath) {
-  if (
-    !ledgerPath ||
-    !(await access(ledgerPath).then(
-      () => true,
-      (error) => {
-        if (error.code !== "ENOENT") throw error;
-        return false;
-      },
-    ))
-  )
-    return null;
-  const db = new DatabaseSync(ledgerPath, { readOnly: true, timeout: 2000 });
-  try {
-    if (
-      !db
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE name='runtime_documents'",
-        )
-        .get()
-    )
-      return null;
-    const row = db
-      .prepare("SELECT revision,record FROM runtime_documents WHERE key=?")
-      .get(resolve(path));
-    return (
-      row && {
-        revision: row.revision,
-        value: decodeRuntimeDocument(JSON.parse(row.record)),
-      }
-    );
-  } finally {
-    db.close();
-  }
+  const snapshot = await readExecutionDocument(ledgerPath, path);
+  if (!snapshot) return null;
+  if (!decoded.has(snapshot))
+    decoded.set(snapshot, {
+      revision: snapshot.revision,
+      value: decodeRuntimeDocument(snapshot.data),
+    });
+  return decoded.get(snapshot);
 }

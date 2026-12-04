@@ -202,9 +202,18 @@ function backgroundTaskViews(
         const directory = await privateDirectory(background.directory);
         // 查看输出保留原任务服务的完成投递状态。
         const logPath = join(directory, `output-${job.id}.log`);
-        const { output, offset } = await readTaskLog(logPath, undefined, 8192);
+        const log = await readTaskLog(
+          logPath,
+          typeof params.logOffset === "number" ? params.logOffset : undefined,
+          8192,
+          params.logCursor === true
+            ? { identity: params.logIdentity, revision: params.logRevision }
+            : undefined,
+        );
+        const { output, offset } = log;
         return {
           ...summary(job),
+          ...log,
           output,
           logPath,
           truncated: offset > 0,

@@ -160,7 +160,14 @@ export function createBackgroundTasks({ storage, save, emit }) {
     }));
     emit("thread/backgroundTerminals/updated", { threadId });
   }
-  async function readTask({ threadId, taskId }) {
+  async function readTask({
+    threadId,
+    taskId,
+    logOffset,
+    logIdentity,
+    logRevision,
+    logCursor,
+  }) {
     const task = (await storage.read()).sessions[threadId]?.backgroundTasks?.[
       taskId
     ];
@@ -173,8 +180,18 @@ export function createBackgroundTasks({ storage, save, emit }) {
     const logPath = task.output_file;
     if (typeof logPath === "string" && isAbsolute(logPath)) {
       try {
-        const { output, offset } = await readTaskLog(logPath, undefined, 8192);
-        return { ...details, output, truncated: offset > 0, logPath };
+        const log = await readTaskLog(
+          logPath,
+          logOffset,
+          8192,
+          logCursor === true
+            ? {
+                identity: logIdentity,
+                revision: logRevision,
+              }
+            : undefined,
+        );
+        return { ...details, ...log, truncated: log.offset > 0, logPath };
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }

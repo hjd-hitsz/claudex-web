@@ -1,3 +1,4 @@
+import { createExecutorRequests } from "./executor-requests.mjs";
 import { renderPrompt, readPromptSections } from "../../prompts.mjs";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
@@ -144,41 +145,7 @@ export function createExecutors({ config, version, onEvent }) {
     return entry;
   }
 
-  async function call(entry, method, params, { researchStart = false } = {}) {
-    if (!entry.adapter.ready)
-      throw new Error(`${executorLabel(entry.backend.id)} 正在连接`);
-    const id = randomUUID();
-    let timer;
-    try {
-      return await new Promise((resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new Error("原生执行端响应超时")),
-          30000,
-        );
-        entry.replies.set(id, ({ result, error }) => {
-          if (error)
-            reject(
-              Object.assign(new Error(error.message), {
-                nativeCode: error.code,
-              }),
-            );
-          else resolve(result);
-        });
-        Promise.resolve()
-          .then(() =>
-            entry.adapter.receive(
-              entry.client,
-              { id, method, params },
-              researchStart,
-            ),
-          )
-          .catch(reject);
-      });
-    } finally {
-      clearTimeout(timer);
-      entry.replies.delete(id);
-    }
-  }
+  const call = createExecutorRequests();
 
   async function readHistory(entry, method, params) {
     if (!entry.adapter.ready) {

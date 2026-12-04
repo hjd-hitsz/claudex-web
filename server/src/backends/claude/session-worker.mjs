@@ -4,15 +4,12 @@ import {
   readNativeGoalStatus,
   readSessionHistory,
   readSessionTranscript,
+  readSubagentTranscript,
+  readSubagentHistory,
 } from "./native-records.mjs";
 import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { projectSecretaryHistory } from "./secretary-history.mjs";
-const chunks = [];
-for await (const chunk of process.stdin) chunks.push(chunk);
-try {
-  const { operation, args } = JSON.parse(
-    Buffer.concat(chunks).toString("utf8"),
-  );
+async function perform({ operation, args }) {
   if (
     ![
       "listSessions",
@@ -23,6 +20,7 @@ try {
       "renameSession",
       "deleteSession",
       "getSubagentMessages",
+      "getSubagentHistory",
       "listSubagents",
       "getNativeGoalStatus",
       "projectSecretaryHistory",
@@ -30,7 +28,11 @@ try {
   )
     throw new Error("未知会话操作");
   let result;
-  if (operation === "projectSecretaryHistory")
+  if (operation === "getSubagentHistory")
+    result = await readSubagentHistory(...args);
+  else if (operation === "getSubagentMessages")
+    result = await readSubagentTranscript(...args);
+  else if (operation === "projectSecretaryHistory")
     result = await projectSecretaryHistory(...args);
   else if (operation === "getNativeGoalStatus")
     result = await readNativeGoalStatus(...args);
@@ -56,7 +58,31 @@ try {
           args[1]?.[info.sessionId],
         );
   }
-  process.stdout.write(JSON.stringify({ result }));
-} catch (error) {
-  process.stdout.write(JSON.stringify({ error: error.message }));
+  return result;
+}
+
+const requests = new Map();
+const { createInterface } = await import("node:readline");
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+for await (const line of input) {
+  const message = JSON.parse(line);
+  const key = JSON.stringify([message.operation, message.args]);
+  let operation = requests.get(key);
+  if (!operation) {
+    operation = perform(message);
+    requests.set(key, operation);
+    operation
+      .finally(() => {
+        if (requests.get(key) === operation) requests.delete(key);
+      })
+      .catch(() => {});
+  }
+  operation.then(
+    (result) =>
+      process.stdout.write(JSON.stringify({ id: message.id, result }) + "\n"),
+    (error) =>
+      process.stdout.write(
+        JSON.stringify({ id: message.id, error: error.message }) + "\n",
+      ),
+  );
 }

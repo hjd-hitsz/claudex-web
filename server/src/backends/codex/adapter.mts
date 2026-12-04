@@ -420,6 +420,7 @@ export function createCodexAdapter({
       message: RpcMessage,
       researchStart = false,
     ) {
+      client.signal?.throwIfAborted();
       if (!message.method) {
         const request = questions.get(String(message.id));
         if (
@@ -464,21 +465,17 @@ export function createCodexAdapter({
         params,
         role,
       );
+      client.signal?.throwIfAborted();
       if (projected) return send(client, { id: message.id, result: projected });
-      return receive(
-        client,
-        {
-          ...message,
-          params: await sessionParams(
-            message.method,
-            params,
-            role,
-            research,
-            !delegationExecutor,
-          ),
-        },
+      const prepared = await sessionParams(
+        message.method,
+        params,
         role,
+        research,
+        !delegationExecutor,
       );
+      client.signal?.throwIfAborted();
+      return receive(client, { ...message, params: prepared }, role);
     },
     connect: transport.connect,
     releaseUnusedThreads: subscriptions.releaseUnusedThreads,

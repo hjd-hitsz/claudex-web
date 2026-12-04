@@ -1,27 +1,14 @@
 import {
   getSessionMessages,
   getSubagentMessages,
-  importSessionToStore,
   InMemorySessionStore,
   listSubagents,
 } from "@anthropic-ai/claude-agent-sdk";
+import { cachedTranscripts } from "./transcript-cache.mjs";
 import { isFirstPromptFork } from "./title-projection.mjs";
 
-// SDK 负责记录发现、解析及消息链选择；临时原生快照补回 SessionMessage 省略的生命周期字段。
-async function importTranscripts(sessionId, options, includeSubagents) {
-  const store = new InMemorySessionStore();
-  const keys = new Map();
-  const append = store.append.bind(store);
-  store.append = (key, entries) => {
-    keys.set(JSON.stringify(key), key);
-    return append(key, entries);
-  };
-  await importSessionToStore(sessionId, store, {
-    ...options,
-    includeSubagents,
-  });
-  return { store, keys: [...keys.values()] };
-}
+const importTranscripts = (sessionId, options) =>
+  cachedTranscripts(sessionId, options);
 
 export async function enrichSessionTitle(info, options, ignoredTitle) {
   if (!info) return info;
@@ -183,4 +170,35 @@ export async function readNativeGoalStatus(sessionId, options) {
         }),
       }
     : null;
+}
+
+export async function readSubagentTranscript(sessionId, agentId, options) {
+  return projectSubagent(
+    await importTranscripts(sessionId, options),
+    sessionId,
+    agentId,
+    options,
+  );
+}
+
+async function projectSubagent({ store, keys }, sessionId, agentId, options) {
+  const selected = requireTranscript(
+    keys.filter((key) => key.subpath?.split("/").at(-1) === "agent-" + agentId),
+  );
+  return enrich(
+    byUuid(selected.flatMap((key) => store.getEntries(key))),
+    await getSubagentMessages(sessionId, agentId, {
+      ...options,
+      sessionStore: store,
+    }),
+  );
+}
+
+export async function readSubagentHistory(sessionId, agentId, options) {
+  const snapshot = await importTranscripts(sessionId, options);
+  return {
+    messages: await projectSubagent(snapshot, sessionId, agentId, options),
+    revision: snapshot.revision,
+    baseRevisions: snapshot.baseRevisions,
+  };
 }
