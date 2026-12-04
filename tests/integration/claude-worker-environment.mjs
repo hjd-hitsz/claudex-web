@@ -209,6 +209,12 @@ try {
   });
   try {
     await direct.connect();
+    await until(() => direct.ready && !direct.state().params.pendingUpdate);
+    assert.notEqual(
+      direct.workerPid,
+      adapter.workerPid,
+      "网络配置替换后从新 Worker 读取环境",
+    );
     const environment = (
       await readFile(`/proc/${direct.workerPid}/environ`, "utf8")
     ).split("\0");

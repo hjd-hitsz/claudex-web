@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { openExchangeLedger } from "../../server/src/exchange/ledger.mjs";
+import { createDeliveryEngine } from "../../server/src/exchange/delivery.mjs";
+import { createAgyConversationDelivery } from "../../server/src/backends/agy/conversation-delivery.mjs";
 import { once } from "node:events";
 import { createServer as createNetServer } from "node:net";
 import { createServer } from "node:http";
@@ -276,12 +279,6 @@ const store = createAgyStore(stateDir);
 const execution = {
   acpRequest: answerAcpPermission,
   forwardingContext: (_id, blocks) => blocks,
-  async finishNotice(id, turn) {
-    await store.change((data) => {
-      data.notices[id].status =
-        turn.status === "completed" ? "delivered" : "uncertain";
-    });
-  },
   async prepareMcp(entry) {
     if (entry.toolsReady) return;
     let timer;
@@ -481,8 +478,9 @@ try {
     await legacyClient.call("session/close", { sessionId: legacyNativeId });
   } finally {
     legacyClient.close();
+    await legacyClient.exited;
   }
-  // Older ACP sessions can already have a default-agent row in the native index.
+  // A known default-agent row exercises role mismatch repair; a missing role is unknown.
   const { DatabaseSync } = await import("node:sqlite");
   const summary = new DatabaseSync(
     join(profile, "antigravity-cli", "conversation_summaries.db"),
@@ -491,13 +489,30 @@ try {
     summary
       .prepare(
         `INSERT OR IGNORE INTO conversation_summaries
-      (conversation_id, last_modified_time, workspace_uris, last_user_input_time)
-      VALUES (?, datetime('now'), '[]', datetime('now'))`,
+      (conversation_id, last_modified_time, workspace_uris, last_user_input_time, agent_name)
+      VALUES (?, datetime('now'), '[]', datetime('now'), 'default')`,
       )
       .run(legacyNativeId);
+    summary
+      .prepare(
+        "UPDATE conversation_summaries SET agent_name = 'default' WHERE conversation_id = ?",
+      )
+      .run(legacyNativeId);
+    assert.equal(
+      summary
+        .prepare(
+          "SELECT agent_name FROM conversation_summaries WHERE conversation_id = ?",
+        )
+        .get(legacyNativeId).agent_name,
+      "default",
+    );
   } finally {
     summary.close();
   }
+  assert.deepEqual(
+    await savedAgyAgent(legacyNativeId, join(profile, "antigravity-cli")),
+    { status: "mismatch", agent: "default" },
+  );
   await store.change((data) => {
     data.sessions.legacy = {
       id: "legacy",
@@ -662,34 +677,91 @@ try {
       })),
     },
   };
-  await store.change((data) => {
-    data.tasks[task.id] = task;
-    data.notices[notice.id] = notice;
-  });
   const { prompt, ...record } = delegationNotice(notice, task);
-  const returned = await sessions.prompt(
-    session,
-    record,
-    { notice: true },
-    prompt,
+  const ledger = await openExchangeLedger(join(root, "delivery.sqlite"));
+  const deliveryAdapter = createAgyConversationDelivery({
+    store,
+    sessions,
+    files: { undoing: new Set() },
+  });
+  const generation = ledger.generation("agy-fixture", "native-acp");
+  const layers = Object.fromEntries(
+    ["target", "session", "task", "entry"].map((key) => [
+      key,
+      { source: key, version: 1, allow: ["message.accept"] },
+    ]),
   );
-  assert.equal(returned.turn.status, "completed", returned.turn.error?.message);
-  assert.deepEqual(
-    resultRequests.map(({ direct }) => direct),
-    [true, false],
-  );
-  for (const { request, direct, ...result } of resultRequests) {
-    assert.deepEqual(
-      result,
-      {
-        answer: true,
-        hasStepId: true,
-        evidence: false,
-      },
-      `模型请求 ${request}（${direct ? "首次回投" : "工具结果续接"}）`,
+  const exchange = ledger.admit({
+    from: { runtimeId: "codex-fixture", threadId: "executor" },
+    to: { runtimeId: "agy-fixture", threadId: id },
+    namespace: "fixture-result",
+    key: notice.id,
+    body: prompt[0].text,
+    required: ["message.accept"],
+    layers,
+    envelope: {
+      serializedText: prompt[0].text,
+      presentationItems: record.items,
+    },
+  });
+  const engine = createDeliveryEngine({
+    ledger,
+    adapterFor: () => deliveryAdapter,
+    generationFor: () => generation,
+  });
+  try {
+    await engine.pump();
+    assert.equal(
+      ledger.get("delivery", exchange.deliveryId).receipt.status,
+      "queued",
     );
+    // Wait for native completion before asking the delivery owner to reconcile its receipt.
+    const end = Date.now() + 20000;
+    while (
+      !events.some(
+        (event) =>
+          event.method === "turn/completed" &&
+          event.params.turn.id === exchange.id,
+      )
+    ) {
+      assert.ok(Date.now() < end, "ACP result turn completes");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const returned = events.find(
+      (event) =>
+        event.method === "turn/completed" &&
+        event.params.turn.id === exchange.id,
+    ).params.turn;
+    assert.equal(returned.status, "completed", returned.error?.message);
+    await engine.pump();
+    assert.equal(
+      ledger.get("delivery", exchange.deliveryId).phase,
+      "delivered",
+    );
+    assert.equal(ledger.attempts(exchange.deliveryId).length, 1);
+    assert.equal(
+      ledger.get("delivery", exchange.deliveryId).receipt.evidence.source,
+      "agy-session-prompt",
+    );
+    assert.deepEqual(
+      resultRequests.map(({ direct }) => direct),
+      [true, false],
+    );
+    for (const { request, direct, ...result } of resultRequests) {
+      assert.deepEqual(
+        result,
+        {
+          answer: true,
+          hasStepId: true,
+          evidence: false,
+        },
+        `模型请求 ${request}（${direct ? "首次回投" : "工具结果续接"}）`,
+      );
+    }
+  } finally {
+    engine.close();
+    ledger.close();
   }
-  assert.equal((await store.read()).notices[notice.id].status, "delivered");
   assert.deepEqual(
     mcpCalls.find(({ tool }) => tool === "read_delegation_step")?.input,
     {

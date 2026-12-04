@@ -33,9 +33,11 @@ function isChild(request, prefix = "CHILD_SWITCH_") {
   return request.messages?.some(
     (message) =>
       message.role === "user" &&
-      message.content?.some?.(
-        (block) => block.type === "text" && block.text.startsWith(prefix),
-      ),
+      (typeof message.content === "string"
+        ? message.content.startsWith(prefix)
+        : message.content?.some?.(
+            (block) => block.type === "text" && block.text.startsWith(prefix),
+          )),
   );
 }
 if (live) {

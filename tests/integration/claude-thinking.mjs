@@ -86,7 +86,9 @@ const readSession = createSessionReader(backend);
 try {
   await runtime.check();
   let query;
-  for (let round = 0; round < 3; round++) {
+  let nativeCapacity;
+  const selections = [2, 0, 1, 2];
+  for (const round of selections) {
     const before = service.requests.length;
     const { turn } = await runtime.enqueue(id, {
       input: [{ type: "text", text: `思考显示验证 ${round}` }],
@@ -113,9 +115,14 @@ try {
     if (query) assert.equal(runtime.queries.get(id).query, query);
     query = runtime.queries.get(id).query;
     const usage = await query.getContextUsage({ detail: "summary" });
+    if (nativeCapacity === undefined) {
+      nativeCapacity = usage.rawMaxTokens;
+      assert.ok(Number.isInteger(nativeCapacity) && nativeCapacity > 0);
+      console.log(JSON.stringify({ nativeCapacity, model: models[round] }));
+    }
     assert.equal(
       usage.rawMaxTokens,
-      round === 0 ? 196608 : round === 1 ? 65536 : 200000,
+      round === 0 ? 196608 : round === 1 ? 65536 : nativeCapacity,
     );
     const deltas = events.filter(
       (e) =>
@@ -179,7 +186,7 @@ try {
     ),
   );
   console.log(
-    "真实 Claude CLI 三轮 thinking 策略、xhigh、动态容量、签名、加密块及原生历史一致性通过",
+    "真实 Claude CLI 四轮 thinking 策略、xhigh、动态容量、签名、加密块及原生历史一致性通过",
   );
 } finally {
   await runtime.close();

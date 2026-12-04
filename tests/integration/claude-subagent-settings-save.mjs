@@ -193,6 +193,31 @@ try {
     if (nativePid === undefined) nativePid = pid;
     else assert.equal(pid, nativePid, "模型、强度及清空操作保持原生主会话 PID");
   }
+  // SDK parent results precede asynchronous subagent task notifications.
+  let finalTasks;
+  for (let i = 0; i < 2000; i++) {
+    const backend = (await configuration.read()).backends.find(
+      (b) => b.id === "claude",
+    );
+    const index = JSON.parse(
+      await readFile(join(backend.stateDir, "claudex-web-index.json"), "utf8"),
+    );
+    finalTasks = Object.values(
+      index.sessions[thread.id.replace("backend:claude:", "")]
+        .backgroundTasks || {},
+    );
+    if (
+      finalTasks.length === round &&
+      finalTasks.every((task) => task.status === "completed")
+    )
+      break;
+    await delay(25);
+  }
+  assert.equal(finalTasks.length, round);
+  assert.ok(
+    finalTasks.every((task) => task.status === "completed"),
+    JSON.stringify(finalTasks),
+  );
   console.log(
     JSON.stringify({
       nativeCLI: true,

@@ -61,6 +61,8 @@ CLI 安装回归使用 `server/tests/cli-package.test.mjs` 验证原生平台包
 
 单元和发行包测试通过 `--import ./tests/helpers/test-console.mjs` 预加载测试专用 `Console`，将控制台日志统一送入 stderr。Node.js 将该文本流独立转换为测试日志事件，stdout 专供二进制测试事件，避免旧版测试运行器混读 Unicode 日志导致反序列化错误。模块加载、测试执行和清理阶段均使用同一入口，直接运行单个测试时同样携带此参数。`tests/test-console.test.mjs` 连续十次启动两个并行测试进程，核对中文、emoji、多参数、对象和调用栈日志完整保留，并核对真实断言失败仍返回非零退出状态。上游问题见 [nodejs/node#65934](https://github.com/nodejs/node/issues/65934)。
 
+原生集成夹具按协议事实构造输入并等待所属状态结算：Messages 正文同时覆盖字符串和文本块数组；容量覆盖使用原生测量作为恢复基线；父轮结束后继续核对子代理任务通知。角色修复分别构造已确认的不匹配和缺少角色证据，改写隔离原生索引前等待 CLI 进程退出。升级夹具复制完整运行依赖，环境检查等待新 Worker 的待更新状态清除。委派持久化读取 Exchange 运行文档与交付事实，回投通过生产交付适配器核对一次原生提交和最终回执。秘书项目隔离的验收范围见[秘书会话与委派](architecture/backends.md#42-antigravity-秘书后端与委派全链路)。
+
 桥接测试中，首个就绪快照及单次请求响应通过匹配后即移除的监听器读取，后续状态广播使用独立等待与断言。`node --import ./tests/helpers/test-console.mjs --test server/tests/bridge.test.mjs` 覆盖提问回答后的重连、新提问存在时旧提问重复结束触发的状态广播，以及数字请求 ID 的结束通知；固定事件顺序验证初始快照断言仅执行一次。推送后按提交 SHA 核对 GitHub Actions 的完整工作流结果，分别保留本地与远端检查记录。
 
 构建后执行 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROME_PATH=/path/to/chromium node tests/browser/slash-commands.mjs`，使用隔离浏览器与模拟后端验证输入开头及正文中途的斜杠建议、Tab 补全、确认、光标中间替换、正文保留、撤销重做、失败恢复、技能及原生命令，并检查深浅主题、桌面及窄屏、80% 至 200% 实际页面缩放与侧栏开关。脚本核对 DPR 和视口，结束时恢复缩放并清理独立浏览器目录。截图与构建来源保存在 `.cache/slash-commands/after`。对照时将 `client/dist` 与 `build-info.json` 复制到 `.cache/slash-commands/before`，以 `BROWSER_BEFORE=1` 运行对照。

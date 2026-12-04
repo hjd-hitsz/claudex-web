@@ -130,6 +130,10 @@ try {
     recursive: true,
   });
   await cp(join(root, "shared"), join(install, "shared"), { recursive: true });
+  await cp(join(root, "packages"), join(install, "packages"), {
+    recursive: true,
+  });
+  await cp(join(root, "prompt"), join(install, "prompt"), { recursive: true });
   await cp(join(root, "package.json"), join(install, "package.json"));
   await symlink(
     join(root, "node_modules"),

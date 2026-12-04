@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createBackendConfiguration } from "../../server/src/backends/configuration.mjs";
 import { createBackendManager } from "../../server/src/backends/manager.mjs";
 import { createConversationManager } from "../../server/src/conversation-manager/manager.mjs";
+import { createExchangeRuntimeStorage } from "../../server/src/exchange/runtime-storage.mjs";
 import { openExchangeMessageStore } from "../../server/src/exchange/message-store.mjs";
 import { createDelegationActivity } from "../../server/src/backends/delegation/activity.mjs";
 import { messagesServer } from "../helpers/claude-messages-server.mjs";
@@ -277,9 +278,9 @@ const codex = createServer(async (request, response) => {
     proof.codex[prompt.includes(offPrompt) ? "off" : "standard"] =
       !tools.some(({ name }) => name === "ask_claude") &&
       (prompt.includes(offPrompt)
-        ? JSON.stringify(collaboration).includes(
-            "You are now in Default mode",
-          ) && !JSON.stringify(collaboration).includes(codexPrompt)
+        ? collaboration !== undefined &&
+          !JSON.stringify(collaboration).includes("<claudex_secretary>") &&
+          !JSON.stringify(collaboration).includes(codexPrompt)
         : !instructions.includes(codexPrompt));
     answer = "CODEX_STANDARD_ANSWER";
   } else if (prompt.includes("Claudex 委派执行结果")) {
@@ -539,9 +540,10 @@ const claude = await messagesServer(async (body) => {
         !instructions.includes("You are an agent working with the user") &&
         !prompt.includes(claudePrompt) &&
         JSON.stringify(body).includes(claudeUserRule) &&
-        latestProjectSnapshot?.includes(directProjectRule) &&
-        latestProjectSnapshot.indexOf(projectScope) >
-          latestProjectSnapshot.indexOf(directProjectRule);
+        latestProjectSnapshot === undefined &&
+        [...agentRules, ...claudeRules, projectHook].every(
+          (rule) => !JSON.stringify(body).includes(rule),
+        );
       proof.claude.firstRequestTool = Boolean(tool && !tool.defer_loading);
       proof.claude.secretarySystem =
         body.system.length === 1 &&
@@ -613,12 +615,14 @@ const proxy = new WebSocketServer({ host: "127.0.0.1", port: 0 });
 await once(proxy, "listening");
 const upstreamUrl = "ws://127.0.0.1:" + proxy.address().port;
 const nativeRequests = [];
+const nativeTurns = [];
 proxy.on("connection", (client) => {
   const upstream = new WebSocket(nativeUrl);
   const pending = [];
   client.on("message", (bytes) => {
     const packet = JSON.parse(bytes);
     const { method, params } = packet;
+    if (method === "turn/start") nativeTurns.push(params);
     if (["thread/start", "thread/resume", "thread/fork"].includes(method)) {
       params.config = { ...params.config, bypass_hook_trust: true };
       const request = {
@@ -691,6 +695,14 @@ const events = [];
 const replies = new Map();
 let manager;
 let conversations;
+const delegationState = createExchangeRuntimeStorage(
+  join(root, "delegation", "state.json"),
+  { tasks: {}, notices: {}, receipts: {} },
+  {
+    ledgerPath: join(root, "conversation-manager", "exchange.sqlite"),
+    format: "native_json",
+  },
+);
 async function start() {
   conversations = createConversationManager({
     configDir: root,
@@ -1017,7 +1029,20 @@ try {
       delegationMode: false,
     });
     await directTurn(origin, params, offPrompt, true);
-    assert.equal(proof[origin].off, true);
+    if (origin === "codex")
+      assert.deepEqual(nativeTurns.at(-1).collaborationMode, {
+        mode: "default",
+        settings: {
+          model: codexModel,
+          reasoning_effort: null,
+          developer_instructions: null,
+        },
+      });
+    assert.equal(
+      proof[origin].off,
+      true,
+      JSON.stringify({ origin, proof: proof[origin] }),
+    );
 
     const { thread: fresh, delegationMode } = await rpc("thread/start", {
       backendId: origin,
@@ -1076,9 +1101,7 @@ try {
     optedIn.set(origin, freshParams);
   }
   await until(async () => {
-    const state = JSON.parse(
-      await readFile(join(root, "delegation", "state.json"), "utf8"),
-    );
+    const state = await delegationState.read();
     return (
       Object.values(state.notices).every(
         ({ status }) => status === "delivered",
@@ -1108,9 +1131,7 @@ try {
     "fixture",
   );
   assert.equal(proof.claude.localToolAllowed, true);
-  const persisted = JSON.parse(
-    await readFile(join(root, "delegation", "state.json"), "utf8"),
-  );
+  const persisted = await delegationState.read();
   assert.equal(Object.values(persisted.tasks).length, 2);
   assert(
     Object.values(persisted.tasks).every(({ steps }) => steps.length === 1),
@@ -1382,6 +1403,7 @@ try {
   await manager?.close();
   proxy.close();
   await conversations?.close();
+  await delegationState.close();
   try {
     await shutdownBrowserClaudeWorker(config);
   } catch (error) {
