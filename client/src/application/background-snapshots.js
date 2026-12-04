@@ -27,9 +27,17 @@ export function createBackgroundSnapshots({ rpc, resourceScope }) {
     scope: key,
     peek: (params) => snapshots.get(key(params, "background-output")),
     list: (params) =>
-      request(params, "background-list", () =>
-        rpc("thread/backgroundTasks/list", params),
-      ),
+      request(params, "background-list", async (previous) => {
+        const result = await rpc("thread/backgroundTasks/list", {
+          ...params,
+          listSnapshot: true,
+          ...(previous?.revision && { knownRevision: previous.revision }),
+        });
+        if (!result.notModified) return result;
+        if (!previous || previous.revision !== result.revision)
+          throw new Error("后台任务修订已更新，请重试读取");
+        return previous;
+      }),
     read: (params) =>
       request(params, "background-output", async (previous) => {
         const result = await rpc("thread/backgroundTasks/read", {

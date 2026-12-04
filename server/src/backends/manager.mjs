@@ -32,18 +32,15 @@ import {
 import { createProviders } from "./providers.mjs";
 import { isSubagentSettings } from "../../../shared/subagent-settings.mjs";
 import { validateSubagentSettings } from "./subagent-settings.mjs";
-import { createCodexAdapter } from "./codex/adapter.mjs";
-import { createClaudeWorkerAdapter } from "./claude/worker-client.mjs";
+import { adapterFactories } from "./manager-adapters.mjs";
 import { mapState, nativeParams } from "./identity-mapping.mjs";
-import { createAgyWorkerAdapter } from "./agy/worker-client.mjs";
 import { agyStateDirectory, isAgyPreference } from "./agy/configuration.mjs";
 import { readAgyRole, saveAgyRole } from "./agy/role-settings.mjs";
-import { createBackendProjection } from "./manager-projection.mjs";
-const adapterFactories = {
-  agy: createAgyWorkerAdapter,
-  codex: createCodexAdapter,
-  claude: createClaudeWorkerAdapter,
-};
+import {
+  createBackendProjection,
+  publicBackendState,
+} from "./manager-projection.mjs";
+import { createBackgroundListSnapshots } from "./background-list-snapshots.mjs";
 export function createBackendManager({
   config,
   version,
@@ -105,25 +102,21 @@ export function createBackendManager({
     delegation,
     (id, method, params) => call(instance(id), method, params),
   );
+  const taskLists = createBackgroundListSnapshots({
+    delegationRequest,
+    call,
+    instance,
+    instances,
+  });
+  const backendProjection = {
+    cli,
+    background,
+    installationJobs,
+    installationErrors,
+  };
   const publicBackends = () =>
-    [...instances.values()].map(
-      ({ backend, adapter, error, historyIdentity }) => ({
-        historyIdentity,
-        ...backend,
-        ...(backend.type === "codex" && {
-          backgroundTerminalAvailable: background.available,
-        }),
-        installation: {
-          ...cli.state(backend.id),
-          installing: installationJobs.has(backend.id),
-          installError:
-            installationErrors.get(backend.id) ||
-            cli.state(backend.id).installError,
-        },
-        ready: Boolean(adapter?.ready),
-        capabilities: adapter?.capabilities || {},
-        error: error || adapter?.state().params.error || null,
-      }),
+    [...instances.values()].map((entry) =>
+      publicBackendState(entry, backendProjection),
     );
   function state() {
     const states = [...instances.values()]
@@ -407,6 +400,11 @@ export function createBackendManager({
         params,
       );
     if (directory) return reply(await directory);
+    if (
+      method === "thread/backgroundTasks/list" &&
+      params.listSnapshot === true
+    )
+      return reply(await taskLists(params, target));
     const operation = delegationRequest(method, params, target);
     if (operation) return reply(await operation);
     const entry = instance(target.backendId);

@@ -50,3 +50,22 @@ test("后台列表按所有权范围合并在途读取，日志按字节追加�
   await assert.rejects(cache.read(p), /disconnected/);
   assert.equal(cache.peek(p), final);
 });
+
+test("后台列表核对任务与所有权修订，未变响应保留快照，变化时更新", async () => {
+  let sequence = 0;
+  const cache = createBackgroundSnapshots({
+    resourceScope: (p, t) => JSON.stringify([t, p]),
+    rpc: async (_method, params) => {
+      assert.equal(params.listSnapshot, true);
+      if (++sequence === 1)
+        return { revision: "first", tasks: [{ id: "t", owner: { id: "a" } }] };
+      assert.equal(params.knownRevision, "first");
+      if (sequence === 2) return { revision: "first", notModified: true };
+      return { revision: "next", tasks: [{ id: "t", owner: { id: "b" } }] };
+    },
+  });
+  const query = { threadId: "root", includeRelated: true };
+  const first = await cache.list(query);
+  assert.equal(await cache.list(query), first);
+  assert.equal((await cache.list(query)).tasks[0].owner.id, "b");
+});

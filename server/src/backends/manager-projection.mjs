@@ -1,6 +1,29 @@
 import { mapResult, mapNotification } from "./identity-mapping.mjs";
 import { createDelegatedThreadIndex } from "./delegation/delegated-threads.mjs";
 
+export function publicBackendState(
+  { backend, adapter, error, historyIdentity },
+  { cli, background, installationJobs, installationErrors },
+) {
+  return {
+    historyIdentity,
+    ...backend,
+    ...(backend.type === "codex" && {
+      backgroundTerminalAvailable: background.available,
+    }),
+    installation: {
+      ...cli.state(backend.id),
+      installing: installationJobs.has(backend.id),
+      installError:
+        installationErrors.get(backend.id) ||
+        cli.state(backend.id).installError,
+    },
+    ready: Boolean(adapter?.ready),
+    capabilities: adapter?.capabilities || {},
+    error: error || adapter?.state().params.error || null,
+  };
+}
+
 export function createBackendProjection({
   config,
   tokenUsage,

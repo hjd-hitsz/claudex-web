@@ -87,6 +87,7 @@ interface BackendAdapter {
 2. **请求代理与资源标识转换 (`receive`)**：
    - 接收经过路由分发的产品 RPC 请求；适配器负责在浏览器全局标识与底层原生标识之间进行解包与包装；
    - 客户端提问回答、审批确认及工具请求均通过统一通道双向中继。
+   - `thread/backgroundTasks/list` 可显式启用 `listSnapshot`，由管理器在原生与委派聚合完成后，按后端实例、根会话、`includeRelated` 及任务和所有权投影生成 `revision`。同范围在途读取跨客户端合并；`knownRevision` 相同时只返回 `{ revision, notModified: true }`。每次核对当前原生状态，失败或部分错误结果不进入成功缓存；未启用快照的调用保留原响应格式。
 
 3. **工作区所有权与命令路由 (`workspaceOwner`)**：
    - **Codex (`workspaceOwner: "backend"`)**：工作区文件操作与原生命令交由底层 app-server 执行；当跨主机连接时直接操作远端工作区；
