@@ -114,12 +114,16 @@ export function createDeliveryEngine({
     }
   }
   async function pump() {
+    return scan();
+  }
+  async function scan(onlyBinding) {
     if (stopped) return;
     const groups = Map.groupBy(
       ledger
         .all("exchange")
         .filter(
           (item) =>
+            (onlyBinding === undefined || item.to === onlyBinding) &&
             !item.executionWorkId &&
             !terminal.has(ledger.get("delivery", item.deliveryId).phase),
         ),
@@ -127,7 +131,8 @@ export function createDeliveryEngine({
     );
     for (const [binding, exchanges] of groups) {
       if (active.has(binding)) {
-        rescans.add(binding);
+        // External wakes dirty active recipients; a rescan only consumes work.
+        if (onlyBinding === undefined) rescans.add(binding);
         continue;
       }
       const job = (async () => {
@@ -145,7 +150,7 @@ export function createDeliveryEngine({
           active.delete(binding);
           if (rescans.delete(binding) && !stopped)
             setImmediate(() => {
-              if (!stopped) pump().catch(reportError);
+              if (!stopped) scan(binding).catch(reportError);
             });
         });
       active.set(binding, job);
