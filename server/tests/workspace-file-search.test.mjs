@@ -1,11 +1,61 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createFileSearch } from "../src/workspace/file-search.mjs";
 import { createBackendManager } from "../src/backends/manager.mjs";
 import { resourceId } from "../../shared/backend-identity.mjs";
+
+test("符号链接密集目录在共享事件循环繁忙时仍能完成索引，保留链接类型且不递归链接", async (t) => {
+  const root = await workspace(t);
+  await write(root, "target/readme.md");
+  await Promise.all(
+    Array.from({ length: 1024 }, (_, index) =>
+      symlink(join(root, "target"), join(root, `target-link-${index}`)),
+    ),
+  );
+  await symlink(join(root, "missing"), join(root, "broken-link"));
+  await symlink(root, join(root, "loop"));
+  const search = createFileSearch();
+  let stopped = false;
+  let turns = 0;
+  t.after(() => {
+    stopped = true;
+    search.close();
+  });
+  // 同步账本查询与文件索引共用事件循环；每次 I/O 让出后模拟一小段同步工作。
+  function busy() {
+    if (stopped) return;
+    turns++;
+    const until = performance.now() + 1;
+    while (performance.now() < until) {}
+    setImmediate(busy);
+  }
+  setImmediate(busy);
+  const { files } = await search.search({ roots: [root], query: "target" });
+  stopped = true;
+  assert.equal(files.length, 60);
+  assert(files.every((file) => file.match_type === "directory"));
+  assert(turns < 500, `索引等待了 ${turns} 次繁忙事件循环`);
+  assert.equal(
+    (await search.search({ roots: [root], query: "broken-link" })).files[0]
+      .match_type,
+    "file",
+  );
+  assert.equal(
+    (await search.search({ roots: [root], query: "readme" })).files.length,
+    1,
+  );
+});
 
 async function workspace(t) {
   const root = await mkdtemp(join(tmpdir(), "claudex-file-search-"));
@@ -84,6 +134,50 @@ test("搜索失败后可重新读取工作区，并按根目录隔离并发索�
       [first, "report.md"],
     ],
   );
+});
+
+test("关闭搜索会结算所有在途请求并拒绝后续请求", async (t) => {
+  const root = await workspace(t);
+  const search = createFileSearch();
+  const pending = Promise.allSettled([
+    search.search({ roots: [root], query: "first" }),
+    search.search({ roots: [root], query: "second" }),
+  ]);
+  await search.close();
+  for (const result of await pending) {
+    assert.equal(result.status, "rejected");
+    assert.match(result.reason.message, /搜索已关闭/);
+  }
+  await assert.rejects(
+    search.search({ roots: [root], query: "third" }),
+    /已关闭/,
+  );
+});
+
+test("搜索线程失败透传原因，后续请求可创建新线程", async (t) => {
+  const root = await workspace(t);
+  const module = join(root, "file-search.mjs");
+  const worker = join(root, "file-search-worker.mjs");
+  await copyFile(
+    new URL("../src/workspace/file-search.mjs", import.meta.url),
+    module,
+  );
+  await writeFile(worker, 'throw new Error("isolated worker failure");');
+  const { createFileSearch } = await import(pathToFileURL(module));
+  const search = createFileSearch();
+  t.after(() => search.close());
+  await assert.rejects(
+    search.search({ roots: [root], query: "target" }),
+    /isolated worker failure/,
+  );
+  await writeFile(
+    worker,
+    `import { parentPort } from "node:worker_threads";
+parentPort.on("message", ({ id }) => parentPort.postMessage({ id, result: { files: [] } }));`,
+  );
+  assert.deepEqual(await search.search({ roots: [root], query: "target" }), {
+    files: [],
+  });
 });
 
 test("网页搜索按所属工作区路由，本机两端共用搜索，Codex 可独立使用", async (t) => {
