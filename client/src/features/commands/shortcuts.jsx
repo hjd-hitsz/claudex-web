@@ -156,7 +156,7 @@ export function useComposerShortcuts(area, submitAfterCodeLookup) {
   }));
   const threads = useReferenceThreads(
     ready,
-    trigger?.kind === "@" && !pathQuery,
+    trigger?.kind === "@",
     trigger?.query,
     setError,
   );

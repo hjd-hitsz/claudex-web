@@ -69,6 +69,8 @@ CLI 安装回归使用 `server/tests/cli-package.test.mjs` 验证原生平台包
 
 构建后执行 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROME_PATH=/path/to/chromium node tests/browser/slash-commands.mjs`，使用隔离浏览器与模拟后端验证输入开头及正文中途的斜杠建议、Tab 补全、确认、光标中间替换、正文保留、撤销重做、失败恢复、技能及原生命令，并检查深浅主题、桌面及窄屏、80% 至 200% 实际页面缩放与侧栏开关。脚本核对 DPR 和视口，结束时恢复缩放并清理独立浏览器目录。截图与构建来源保存在 `.cache/slash-commands/after`。对照时将 `client/dist` 与 `build-info.json` 复制到 `.cache/slash-commands/before`，以 `BROWSER_BEFORE=1` 运行对照。
 
+会话引用搜索回归设置 `PLAYWRIGHT_MODULE`、`CHROME_PATH` 和 `BROWSER_BUILD_DIR` 后运行 `node --import ./tests/helpers/test-console.mjs tests/browser/composer-history-search.mjs`。脚本通过生产会话目录聚合器和隔离后端记录，验证项目名、完整目录、标题匹配、空态、迟到响应隔离与键盘操作，覆盖深浅主题、窄屏侧栏和 80% 至 200% 实际页面缩放；截图和请求记录保存在 `.cache/mention-history/after`。`BROWSER_BEFORE=1` 验证旧构建的目录命中缺失，`BROWSER_OUTPUT_DIR` 可指定证据目录。
+
 正文图片布局回归先执行 `npm run build`，再运行 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROME_PATH=/path/to/chromium node tests/browser/message-images.mjs`。脚本使用仓库截图与隔离消息、模拟后端和独立浏览器配置，验证消息及文件预览中的图片居中、640 × 480 像素上限、等比缩小、HTML 指定宽度、链接图片、`picture`、大图预览及关闭后的焦点恢复，覆盖深浅主题、窄屏和 80% 至 200% 实际页面缩放。结束时恢复缩放并清理浏览器配置，截图、尺寸测量与构建来源保存在 `.cache/message-images/after`。对照时将生产构建和构建来源保存到 `.cache/message-images/before/dist` 与 `build-info.json`，以 `BROWSER_BEFORE=1` 运行对照。
 
 ## 双后端开发与验收
