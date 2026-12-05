@@ -50,7 +50,7 @@ flowchart TD
 ### 1.1 核心职责划分
 
 - **服务端核心路由与标识映射**：负责管理全局连接与资源标识转换。默认 Codex 保留原生 ID，其他后端统一投影为 `backend:<后端ID>:<原生ID>`，屏蔽各原生 ID 的命名冲突与协议差异。
-- **宿主工作区服务 (`server/src/workspace/service.mjs`)**：统一提供本地文件操作、基于 `rg --fixed-strings` 的代码片段内容精准匹配（`codeLine`）、文件名模糊搜索（`fuzzyFileSearch`），以及由 `node-pty` 持有的网页交互终端。
+- **宿主工作区服务 (`server/src/workspace/service.mjs`)**：统一提供本地文件操作、基于 `rg --fixed-strings` 的代码片段内容精准匹配（`codeLine`）、文件名模糊搜索（`fuzzyFileSearch`），以及由 `node-pty` 持有的网页交互终端。本机文件搜索由 Web 直接路由到独立 Worker 并接收结果，绕开 Exchange 同步账本队列；跨主机 Codex 仍走所属后端。Worker 持有索引及每个根目录最多 32 个查询结果，查询缓存随原有 5 秒索引期限一起失效。Web 关闭时终止所属 Worker 并结算在途请求，线程失败透传错误，后续搜索可重新创建线程。
 - **通用会话管理器 (`server/src/conversation-manager/`)**：提供目录、入口规范化和兼容查询，按 Exchange 四维事实及原生轮次、后台终端事实生成活动投影。
 - **后端适配层 (`server/src/backends/`)**：实现标准化的适配器接口，吸收不同运行时的进程生命周期、认证环境与原生协议。
 

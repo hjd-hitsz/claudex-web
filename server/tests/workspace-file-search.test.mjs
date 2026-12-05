@@ -14,6 +14,22 @@ import { pathToFileURL } from "node:url";
 import { createFileSearch } from "../src/workspace/file-search.mjs";
 import { createBackendManager } from "../src/backends/manager.mjs";
 import { resourceId } from "../../shared/backend-identity.mjs";
+import { createFileSearchIndex } from "../src/workspace/file-search-index.mjs";
+
+test("同一索引缓存查询结果，原有五秒期限到期后重新核对文件", async (t) => {
+  const root = await workspace(t);
+  const search = createFileSearchIndex();
+  t.after(() => search.close());
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const suggest = (query) => search.search({ roots: [root], query });
+  assert.deepEqual((await suggest("target")).files, []);
+  await write(root, "target.md");
+  assert.deepEqual((await suggest("target")).files, []);
+  t.mock.timers.tick(5001);
+  assert.equal((await suggest("target")).files[0].path, "target.md");
+  for (let i = 0; i < 40; i++) await suggest("missing" + i);
+  assert.equal((await suggest("target")).files[0].path, "target.md");
+});
 
 test("符号链接密集目录在共享事件循环繁忙时仍能完成索引，保留链接类型且不递归链接", async (t) => {
   const root = await workspace(t);

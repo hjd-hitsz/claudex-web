@@ -7,6 +7,7 @@ import { MAX_RPC_MESSAGE_BYTES } from "../../../shared/rpc-limits.mjs";
 import { runtimeRevision } from "../runtime-revision.mjs";
 import { fileURLToPath } from "node:url";
 import { serviceConfigurationDigest } from "./service-configuration.mjs";
+import { createFileSearchRoute } from "../workspace/file-search-route.mjs";
 
 export function createExchangeServiceClient({
   config,
@@ -26,6 +27,7 @@ export function createExchangeServiceClient({
     params: { ready: false, backends: [], questions: [] },
   };
   let maintenance = { method: "lan/state", params: { ready: false } };
+  const files = createFileSearchRoute(() => state);
   function event(message) {
     if (message.method === "exchange/snapshot") {
       state = message.params.state;
@@ -139,6 +141,8 @@ export function createExchangeServiceClient({
     async receive(client, message) {
       if (Buffer.byteLength(JSON.stringify(message)) > MAX_RPC_MESSAGE_BYTES)
         throw new Error("单次消息过大，最大 64 MiB");
+      const local = files.request(message);
+      if (local) return send(client, { id: message.id, result: await local });
       let clientId = ids.get(client);
       if (!clientId) {
         clientId = randomUUID();
@@ -163,6 +167,7 @@ export function createExchangeServiceClient({
       clearTimeout(reconnect);
       connection?.close();
       clients.clear();
+      await files.close();
     },
   };
 }

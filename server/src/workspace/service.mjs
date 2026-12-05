@@ -5,7 +5,7 @@ import { createTerminals } from "./terminals.mjs";
 import { createFileSearch } from "./file-search.mjs";
 import { createCodeLineSearch } from "./code-line-search.mjs";
 
-function isLocalWorkspace(backend) {
+export function isLocalWorkspace(backend) {
   return (
     !backend ||
     backend.type === "claude" ||

@@ -17,6 +17,7 @@ const SEARCH_BATCH_SIZE = 8192;
 const PREPARED_BATCH_LIMIT = 4;
 const INDEX_LIFETIME_MS = 5000;
 const MAX_CACHED_ROOTS = 3;
+const MAX_CACHED_QUERIES = 32;
 const normalize = (text) => text.normalize("NFKC").toLowerCase();
 
 async function readDirectory(root, path) {
@@ -183,7 +184,7 @@ export function createFileSearchIndex() {
     const now = Date.now();
     let entry = indexes.get(root);
     if (!entry || entry.expires <= now) {
-      entry = { expires: Infinity };
+      entry = { expires: Infinity, queries: new Map() };
       const current = entry;
       entry.batches = buildIndex(root, controller.signal).then(
         (batches) => {
@@ -216,6 +217,11 @@ export function createFileSearchIndex() {
         const request = searchQuery(root, query);
         if (!request) continue;
         const entry = index(root);
+        const cached = entry.queries.get(query);
+        if (cached) {
+          matches.push(...cached);
+          continue;
+        }
         const found = [];
         for (const batch of await entry.batches) {
           await setImmediate(undefined, { signal: controller.signal });
@@ -234,6 +240,9 @@ export function createFileSearchIndex() {
         }
         found.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path));
         const rows = found.slice(0, RESULT_LIMIT);
+        entry.queries.set(query, rows);
+        if (entry.queries.size > MAX_CACHED_QUERIES)
+          entry.queries.delete(entry.queries.keys().next().value);
         matches.push(...rows);
       }
       fuzzysort.cleanup();
