@@ -1,4 +1,5 @@
 import { useAgentHistoryWindow } from "./use-agent-history-window.js";
+import { useAgentHistoryViewport } from "./use-agent-history-viewport.js";
 import React, {
   memo,
   useEffect,
@@ -6,7 +7,7 @@ import React, {
   useRef,
   useSyncExternalStore,
 } from "react";
-import { CheckCircle2, LoaderCircle, RefreshCw, Users } from "lucide-react";
+import { LoaderCircle, RefreshCw, Users } from "lucide-react";
 import { agentHistory, useStore } from "../../store.js";
 import { resourceTarget } from "../../../../shared/backend-identity.mjs";
 import { modelChoiceLabel, modelProviderName } from "../../domain/backends.js";
@@ -18,7 +19,7 @@ import { ReadOnlyConversation } from "../conversation/conversation.jsx";
 import { IconButton } from "../../ui/primitives.jsx";
 import { reasoningEffortLabels } from "../composer/reasoning-effort.jsx";
 import { delegationLabels } from "../../domain/delegation.js";
-import { DelegationContext } from "../conversation/delegation-context.jsx";
+import { SubAgentMetadata } from "./subagent-metadata.jsx";
 
 const AgentTranscript = memo(ReadOnlyConversation);
 
@@ -28,6 +29,7 @@ export function SubAgentConversation({ agent, actions }) {
   const history = useSyncExternalStore(handle.subscribe, handle.snapshot);
   const parentMessages = history.parentMessages;
   const scroll = useRef();
+  const content = useRef();
   const heading = useRef();
   const follow = useRef(true);
   const delegated = Boolean(agent.delegation);
@@ -41,10 +43,17 @@ export function SubAgentConversation({ agent, actions }) {
     [history.items, parentMessages],
   );
   const windowed = useAgentHistoryWindow(items, scroll, follow);
+  const updateBoundary = useAgentHistoryViewport(
+    scroll,
+    content,
+    windowed.items,
+    follow,
+  );
   useEffect(() => {
     const element = scroll.current;
     if (element && follow.current) element.scrollTop = element.scrollHeight;
-  }, [history.items, parentMessages]);
+    updateBoundary();
+  }, [history.items, parentMessages, updateBoundary]);
   const turn = history.turns[0];
   const status = delegated ? agent.status : turn?.status || agent.status;
   const model = history.thread?.model || agent.model;
@@ -94,23 +103,16 @@ export function SubAgentConversation({ agent, actions }) {
           />
         )}
       </div>
-      <div
-        className="subagent-meta"
-        role="group"
-        aria-label="执行信息"
-        tabIndex={0}
-      >
-        <span data-status={status}>
-          {status === "completed" ? <CheckCircle2 size={13} /> : null}
-          {(delegated ? delegationLabels[status] : agentStatusLabels[status]) ||
-            "状态待更新"}
-        </span>
-        {model && <span>{modelLabel}</span>}
-        {effort && (
-          <span>思考强度 {reasoningEffortLabels[effort] || effort}</span>
-        )}
-        <DelegationContext context={history.thread?.context} />
-      </div>
+      <SubAgentMetadata
+        status={status}
+        label={
+          (delegated ? delegationLabels[status] : agentStatusLabels[status]) ||
+          "状态待更新"
+        }
+        model={model && modelLabel}
+        effort={effort && (reasoningEffortLabels[effort] || effort)}
+        context={history.thread?.context}
+      />
       {Object.values(history.errors).some(Boolean) && (
         <div className="subagent-errors">
           {Object.entries(history.errors)
@@ -139,37 +141,44 @@ export function SubAgentConversation({ agent, actions }) {
             ))}
         </div>
       )}
-      <div
-        className="subagent-history"
-        ref={scroll}
-        onScroll={() => {
-          windowed.reveal();
-          const element = scroll.current;
-          follow.current =
-            element.scrollHeight - element.scrollTop - element.clientHeight <
-            100;
-        }}
-      >
-        {connected && history.loading && (
-          <p className="subagent-notice" role="status">
-            <LoaderCircle size={14} className="spin" />
-            正在加载对话，正文就绪后立即显示…
-          </p>
-        )}
-        {!history.loading && !history.errors.body && !items.length && (
-          <p className="subagent-notice">
-            {delegated && !executorId ? "等待执行端开始。" : "暂无对话记录。"}
-          </p>
-        )}
-        {windowed.earlier && (
-          <p className="subagent-notice">向上滚动查看更早的对话</p>
-        )}
-        <AgentTranscript
-          items={windowed.items}
-          cwd={history.thread?.cwd}
-          turns={history.turns}
-          threadId={agent.id}
-        />
+      <div className="subagent-history-viewport">
+        <div
+          className="subagent-history"
+          ref={scroll}
+          onScroll={() => {
+            windowed.reveal();
+            const element = scroll.current;
+            follow.current =
+              element.scrollHeight - element.scrollTop - element.clientHeight <
+              100;
+            updateBoundary();
+          }}
+        >
+          <div className="subagent-history-content" ref={content}>
+            {connected && history.loading && (
+              <p className="subagent-notice" role="status">
+                <LoaderCircle size={14} className="spin" />
+                正在加载对话，正文就绪后立即显示…
+              </p>
+            )}
+            {!history.loading && !history.errors.body && !items.length && (
+              <p className="subagent-notice">
+                {delegated && !executorId
+                  ? "等待执行端开始。"
+                  : "暂无对话记录。"}
+              </p>
+            )}
+            {windowed.earlier && (
+              <p className="subagent-notice">向上滚动查看更早的对话</p>
+            )}
+            <AgentTranscript
+              items={windowed.items}
+              cwd={history.thread?.cwd}
+              turns={history.turns}
+              threadId={agent.id}
+            />
+          </div>
+        </div>
       </div>
     </section>
   );

@@ -220,23 +220,72 @@
   white-space: nowrap;
 }
 .subagent-meta {
+  position: relative;
   display: flex;
   align-items: center;
   flex: none;
-  gap: 0.769231rem;
+  flex-wrap: wrap;
+  gap: 0.384615rem 0.769231rem;
   padding: 0.538462rem 1.076923rem;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  white-space: nowrap;
   border-bottom: 1px solid var(--border);
   font-size: 0.846154rem;
   color: var(--muted);
 }
-.subagent-meta > span {
+.subagent-meta > span,
+.subagent-meta-fields > span {
   display: flex;
   align-items: center;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   gap: 0.384615rem;
+}
+.subagent-meta-fields {
+  display: contents;
+}
+.subagent-meta-overflow summary {
+  display: flex;
+  align-items: center;
+  gap: 0.307692rem;
+  cursor: pointer;
+  list-style: none;
+}
+.subagent-meta-overflow summary::-webkit-details-marker {
+  display: none;
+}
+.subagent-meta:focus,
+.subagent-meta-overflow summary:focus,
+.subagent-meta-overflow .subagent-meta-fields:focus {
+  outline: none;
+}
+.subagent-meta:focus-visible,
+.subagent-meta-overflow .subagent-meta-fields:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
+.subagent-meta-overflow summary:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+  border-radius: 0.307692rem;
+}
+.subagent-meta-overflow .subagent-meta-fields {
+  position: absolute;
+  inset: 100% 0 auto;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 0.615385rem;
+  max-height: min(60vh, 20rem);
+  overflow: auto;
+  padding: 0.923077rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0.615385rem;
+  box-shadow: 0 6px 18px #0002;
+}
+.subagent-meta svg {
+  flex: none;
 }
 .subagent-meta > code {
   width: 100%;
@@ -253,13 +302,30 @@
 .subagent-meta > span[data-status="errored"] {
   color: var(--red);
 }
+.subagent-history-viewport {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding-top: 0.923077rem;
+}
 .subagent-history {
   flex: 1;
+  min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   padding: 1.230769rem;
   min-height: 0;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--subagent-clipped-line, 0px),
+    #000 var(--subagent-clipped-line, 0px)
+  );
+}
+.subagent-history-content {
+  display: flow-root;
+  min-width: 0;
 }
 .subagent-history .user-bubble {
   white-space: normal;

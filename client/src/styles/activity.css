@@ -144,9 +144,18 @@ button.delivery-summary:hover .delivery-summary-arrow {
 .delegation-result > .delegation-context {
   padding: 4px 12px 0;
 }
-.subagent-meta > .delegation-context {
-  flex: none;
-  flex-wrap: nowrap;
+.subagent-meta .delegation-context {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.subagent-meta .delegation-context > div {
+  min-width: 0;
+  max-width: 100%;
+}
+.subagent-meta .delegation-context dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .activity-body {
   margin: 0.307692rem 0 1.076923rem 1.692308rem;
