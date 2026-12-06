@@ -4,6 +4,7 @@ import type {
   ExecutionProvider,
   QueuedExecution,
   SessionDependencies,
+  SubagentProvider,
 } from "./execution-types.d.mts";
 import { nativeSubagentProvider } from "./native-provider.mjs";
 
@@ -11,15 +12,23 @@ export async function resolveSubagentProvider(
   backend: ExecutionBackend,
   providers: SessionDependencies["providers"],
   provider: ExecutionProvider | null | undefined,
-) {
+): Promise<SubagentProvider | null> {
   const { subagentProviderId, subagentModel, subagentEffort } = backend;
   if (subagentProviderId === "@native")
     return provider || subagentEffort ? nativeSubagentProvider(backend) : null;
   if (!subagentProviderId) return null;
-  const selected = await providers.get(backend.id, subagentProviderId);
-  if (selected && !selected.models.includes(subagentModel || ""))
-    throw new Error("子代理模型已从供应商移除，请重新配置");
-  return selected;
+  try {
+    const selected = await providers.get(backend.id, subagentProviderId);
+    if (!selected || !selected.models.includes(subagentModel || ""))
+      throw new Error("子代理模型已从供应商移除，请重新配置");
+    return selected;
+  } catch (error) {
+    // Preserve the selected route so only an actual subagent request fails.
+    return {
+      id: subagentProviderId,
+      error: `子代理模型 ${subagentModel}（供应商 ${subagentProviderId}）不可用：${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
 }
 
 export function modelOptions(

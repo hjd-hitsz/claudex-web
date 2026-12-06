@@ -48,6 +48,19 @@ export async function createProviderTransport(
         let input = JSON.parse(body);
         const target = targets.get(input.model);
         if (target) {
+          if (target.provider.error) {
+            response.writeHead(400, { "Content-Type": "application/json" });
+            response.end(
+              JSON.stringify({
+                type: "error",
+                error: {
+                  type: "invalid_request_error",
+                  message: target.provider.error,
+                },
+              }),
+            );
+            return;
+          }
           selected = target.provider;
           input = { ...input, model: target.model };
           if (target.effort && !request.url.includes("/count_tokens"))

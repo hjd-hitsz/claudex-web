@@ -209,6 +209,7 @@ export type ExecutionProvider = {
 
 export type SubagentProvider =
   | ExecutionProvider
+  | { id: string; error: string }
   | {
       id: string;
       native: true;

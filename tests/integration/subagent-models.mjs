@@ -15,7 +15,8 @@ async function verify(mode) {
   await mkdir(cwd);
   const id = randomUUID();
   let round = 0,
-    issued = false;
+    issued = false,
+    delegate = true;
   let childModel = mode === "same-provider" ? "fixture-child" : "fixture-main";
   const childRequests = [];
   const child = await messagesServer((body) => {
@@ -27,7 +28,11 @@ async function verify(mode) {
       childRequests.push(body);
       return [{ type: "text", text: `CHILD_ANSWER_${round}` }];
     }
-    if (!issued && body.tools?.some((tool) => tool.name === "Agent")) {
+    if (
+      delegate &&
+      !issued &&
+      body.tools?.some((tool) => tool.name === "Agent")
+    ) {
       issued = true;
       return [
         {
@@ -162,6 +167,16 @@ async function verify(mode) {
   }
   try {
     await runtime.check();
+    if (mode === "cross-provider" || mode === "native-main") {
+      available = false;
+      delegate = false;
+      const turn = await send();
+      assert.equal(turn.status, "completed", JSON.stringify(turn));
+      assert.match(JSON.stringify(turn), new RegExp(`PARENT_ANSWER_${round}`));
+      assert.equal(childRequests.length, 0);
+      available = true;
+      delegate = true;
+    }
     let nativeProcess;
     for (let i = 0; i < 2; i++) {
       if (i === 1)
@@ -243,9 +258,21 @@ async function verify(mode) {
       assert.ok(main.requests.every((body) => body.model === "fixture-main"));
       assert.equal(child.requests.length, childRequests.length);
       available = false;
+      const beforeFailure = main.requests.length;
+      const childCount = childRequests.length;
+      const process = runtime.queries.get(id);
       const turn = await send();
-      assert.equal(turn.status, "failed");
-      assert.match(JSON.stringify(turn), /供应商已停用/);
+      assert.equal(turn.status, "completed", JSON.stringify(turn));
+      assert.match(JSON.stringify(turn), new RegExp(`PARENT_ANSWER_${round}`));
+      const reported = () =>
+        /子代理模型.*供应商已停用/.test(
+          JSON.stringify(main.requests.slice(beforeFailure)),
+        );
+      // Current CLI agents report their result asynchronously after the parent reply.
+      for (let i = 0; i < 400 && !reported(); i++) await delay(25);
+      assert.ok(reported(), "子代理错误经原生结果通知返回主模型");
+      assert.equal(childRequests.length, childCount);
+      assert.equal(runtime.queries.get(id), process);
       available = true;
       assert.equal((await send()).status, "completed");
     }
