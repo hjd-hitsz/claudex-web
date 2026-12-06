@@ -1,6 +1,8 @@
 import { createServer } from "node:net";
 import { chmod, readFile, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { runtimeRevision } from "../../runtime-revision.mjs";
 import {
   connectIpc,
   privateDirectory,
@@ -12,6 +14,7 @@ import { agyHistoryMethods } from "../delegation/delegation-history.mjs";
 import { hasBackendWork } from "../../../../shared/backend-activity.mjs";
 
 const [path, optionsPath] = process.argv.slice(2);
+const revision = await runtimeRevision(fileURLToPath(import.meta.url));
 const { backend, config, version, runtimeEnv } = JSON.parse(
   await readFile(optionsPath, "utf8"),
 );
@@ -40,15 +43,22 @@ const initialized = new Promise((resolve) => {
   started = resolve;
 });
 
+async function snapshot() {
+  const state = await service.state();
+  Object.assign(state.params, {
+    pid: process.pid,
+    conversationProtocol: 1,
+    exchangeProtocol: 2,
+    revision,
+  });
+  return state;
+}
+
 async function dispatch(socket, method, params) {
   if (method === "state") {
     subscribers.add(socket);
     await initialized;
-    const state = await service.state();
-    state.params.pid = process.pid;
-    state.params.conversationProtocol = 1;
-    state.params.exchangeProtocol = 2;
-    return state;
+    return snapshot();
   }
   if (method === "mcp/ready") return service.execution.mcpReady(params);
   if (method === "mcp/list") return service.execution.list(params);
@@ -69,18 +79,23 @@ async function dispatch(socket, method, params) {
   }
   if (method === "configure") {
     service.configure(params.backend);
-    return service.state();
+    return snapshot();
   }
   if (method === "shutdown") {
-    closing = true;
-    const { params: status } = await service.state();
     if (
-      requests ||
-      hasBackendWork(status) ||
-      Object.keys(status.delegationTasks).length
-    ) {
+      params?.revision &&
+      (params.revision.hash === revision.hash ||
+        params.revision.loadedAt <= revision.loadedAt)
+    )
+      return { replaced: false };
+    closing = true;
+    try {
+      const { params: status } = await service.state();
+      if (requests || hasBackendWork(status))
+        throw new Error("agy 仍有执行中的会话或委派任务");
+    } catch (error) {
       closing = false;
-      throw new Error("agy 仍有执行中的会话或委派任务");
+      throw error;
     }
     setImmediate(shutdown);
     return {};

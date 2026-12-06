@@ -174,6 +174,8 @@ Claude Code 的对话、配置和原生账户状态保存在本机 CLI 原有目
 
 安装官方 Antigravity CLI，使桥接服务可从运行环境发现 `agy`。在「设置 → 后端 → Antigravity」启用后端、选择显示的原生模型并按需设置代理。执行服务连接本机 `agy acp`，CLI 使用自己的认证。代理只作用于 Antigravity 进程，Codex 和 Claude Code 继续使用各自的网络配置。
 
+账号登录和切换由 Antigravity CLI/App 管理，网页登录与后端连接就绪分别表示网页访问和运行时通信状态。SSH 终端与后台服务具有不同的原生运行环境，可能使用不同的原生凭据上下文；网页复用原生选择，不管理或同步这些登录态。任务结束后停用并重新启用 Antigravity 可重建连接，原生运行时据此重新读取自己的状态。认证与连接的职责边界见[原生后端契约](architecture/backends.md#42-antigravity-秘书后端与委派全链路)。
+
 在「设置 → 委派」配置 Codex 和 Claude Code 的接收开关、模型与思考强度，再为各发起端选择提示词。Codex 和 Claude Code 默认使用原生助手。需要秘书时，在当前对话的输入区开启「委派模式」。秘书可以直接回复，或按需向已开启接收的另一端派单。双向委派共用本机工作区。Antigravity 在输入区选择接收端，两路都启用时默认显示 Codex，点击图标在两端切换。独立 agy 服务在 `backends/agy` 保存会话映射、委派任务和回执，Codex 与 Claude Code 发起的任务保存在配置目录的 `delegation`。systemd 部署为 agy 使用独立用户单元，普通进程部署使用独立后台进程。侧栏账户组件显示 Antigravity CLI 提供的额度。
 
 在「设置 → 委派 → 提示词预设」编辑默认提示词或添加具名预设。默认提示词适用于未选择具名预设的发起端，也可在 Antigravity 停用时编辑。自定义默认正文以 `0600` 权限保存在配置目录的 `backends/agy/secretary.md`。载入内置模板并保存后清除该覆盖文件。三个发起端在后续秘书轮次应用已保存的角色。Antigravity 的原生代理定义维护于 `prompt/secretary/secretary.md`。

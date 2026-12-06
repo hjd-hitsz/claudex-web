@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createAgyWorkerAdapter } from "../src/backends/agy/worker-client.mjs";
+import { runtimeRevision } from "../src/runtime-revision.mjs";
+import { workerEntry } from "../src/backends/agy/worker-launcher.mjs";
 import {
   privateDirectory,
   receiveIpc,
@@ -25,11 +27,17 @@ test(
     const connected = Promise.withResolvers();
     const ready = {
       method: "lan/state",
-      params: { ready: true, questions: [] },
+      params: {
+        ready: true,
+        questions: [],
+        revision: await runtimeRevision(workerEntry),
+      },
     };
     const adapter = createAgyWorkerAdapter({
       backend: { stateDir },
-      broadcast: connected.resolve,
+      broadcast: (snapshot) => {
+        if (snapshot.params.ready) connected.resolve(snapshot);
+      },
     });
     const sockets = new Set();
     const server = createServer((socket) => {

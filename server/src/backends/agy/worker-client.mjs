@@ -1,7 +1,9 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { findCli } from "../cli-installation.mjs";
 import { connectIpc, privateDirectory, workerLocation } from "./worker-ipc.mjs";
-import { launchAgyWorker } from "./worker-launcher.mjs";
+import { launchAgyWorker, workerEntry } from "./worker-launcher.mjs";
+import { runtimeRevision } from "../../runtime-revision.mjs";
+import { hasBackendWork } from "../../../../shared/backend-activity.mjs";
 import { agyCapabilities } from "../../../../shared/backend-capabilities.mjs";
 
 export function createAgyWorkerAdapter({
@@ -19,6 +21,8 @@ export function createAgyWorkerAdapter({
   let reconnect;
   let closed = false;
   let stopping = false;
+  let upgradeRetry;
+  const revision = runtimeRevision(workerEntry);
   let state = { method: "lan/state", params: { ready: false, questions: [] } };
 
   function publish(snapshot) {
@@ -35,6 +39,42 @@ export function createAgyWorkerAdapter({
   }
   let stateRequest;
   let stateDirty = false;
+  async function replaceWorker(peer, snapshot) {
+    const desired = await revision;
+    const current = snapshot.params.revision;
+    const changedCode =
+      desired.hash !== current?.hash &&
+      desired.loadedAt > (current?.loadedAt ?? 0);
+    const changedProtocol =
+      conversationToolEndpoint &&
+      (snapshot.params.conversationProtocol !== 1 ||
+        (conversationToolEndpoint.exchangeProtocol &&
+          snapshot.params.exchangeProtocol !== 2));
+    if (!changedCode && !changedProtocol) return false;
+    if (closed || stopping || connection !== peer) return false;
+    if (!hasBackendWork(snapshot.params)) {
+      const exited = Promise.withResolvers();
+      const onExit = () => exited.resolve();
+      peer.socket.once("close", onExit);
+      try {
+        const result = await peer.call("shutdown", { revision: desired });
+        if (result?.replaced === false) return false;
+        await exited.promise;
+        clearTimeout(reconnect);
+        reconnect = undefined;
+        await open();
+        return true;
+      } catch (error) {
+        if (connection !== peer) throw error;
+      } finally {
+        peer.socket.off("close", onExit);
+      }
+    }
+    clearTimeout(upgradeRetry);
+    upgradeRetry = setTimeout(updateState, 1500);
+    upgradeRetry.unref();
+    return false;
+  }
   function updateState() {
     stateDirty = true;
     if (stateRequest) return;
@@ -42,8 +82,9 @@ export function createAgyWorkerAdapter({
     if (!current) return;
     stateRequest = current
       .call("state")
-      .then((snapshot) => {
-        if (connection === current) publish(snapshot);
+      .then(async (snapshot) => {
+        if (connection !== current || closed) return;
+        if (!(await replaceWorker(current, snapshot))) publish(snapshot);
       })
       .catch(() => {})
       .finally(() => {
@@ -91,6 +132,7 @@ export function createAgyWorkerAdapter({
     if (!peer) throw new Error("agy 执行服务启动超时");
     if (closed) return peer.close();
     connection = peer;
+    let failure;
     peer.socket.once("close", () => {
       if (connection !== peer) return;
       connection = undefined;
@@ -99,33 +141,19 @@ export function createAgyWorkerAdapter({
         params: {
           ...state.params,
           ready: false,
-          error: "正在连接 agy 执行服务",
+          error: failure || "正在连接 agy 执行服务",
         },
       });
       scheduleReconnect();
     });
     try {
       const snapshot = await peer.call("state");
-      if (
-        conversationToolEndpoint &&
-        (snapshot.params.conversationProtocol !== 1 ||
-          (conversationToolEndpoint.exchangeProtocol &&
-            snapshot.params.exchangeProtocol !== 2))
-      ) {
-        publish(snapshot);
-        const exited = new Promise((resolve) =>
-          peer.socket.once("close", resolve),
-        );
-        await peer.call("shutdown");
-        await exited;
-        clearTimeout(reconnect);
-        reconnect = undefined;
-        return open();
-      }
+      if (await replaceWorker(peer, snapshot)) return;
       if (conversationToolEndpoint)
         await peer.call("conversation/connect", conversationToolEndpoint);
       if (connection === peer) publish(snapshot);
     } catch (error) {
+      failure = error.message;
       peer.close();
       throw error;
     }
@@ -139,6 +167,10 @@ export function createAgyWorkerAdapter({
     if (connecting) return connecting;
     connecting = open()
       .catch((error) => {
+        publish({
+          ...state,
+          params: { ...state.params, ready: false, error: error.message },
+        });
         scheduleReconnect();
         throw error;
       })
@@ -194,6 +226,7 @@ export function createAgyWorkerAdapter({
     async shutdown() {
       if (!connection) return;
       stopping = true;
+      clearTimeout(upgradeRetry);
       try {
         const disconnected = new Promise((resolve) =>
           connection.socket.once("close", resolve),
@@ -208,6 +241,7 @@ export function createAgyWorkerAdapter({
     close() {
       closed = true;
       clearTimeout(reconnect);
+      clearTimeout(upgradeRetry);
       connection?.close();
     },
   };
