@@ -4,7 +4,9 @@ import { isActiveSubAgent, subAgents } from "../../domain/sub-agents.js";
 import { BackgroundTasks } from "../background-tasks/background-task-provider.jsx";
 
 export function ComposerActivity({ items, expanded, onToggle }) {
-  const backgroundTaskCount = useContext(BackgroundTasks).tasks.length;
+  const backgroundTaskCount = useContext(BackgroundTasks).tasks.filter((task) =>
+    ["starting", "pending", "running"].includes(task.status),
+  ).length;
   const agentCount = useMemo(
     () => subAgents(items).filter(isActiveSubAgent).length,
     [items],

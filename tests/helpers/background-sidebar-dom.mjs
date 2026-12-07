@@ -93,7 +93,7 @@ export async function backgroundSidebarDom(page) {
       heading: terminal?.querySelector(".context-section-heading")?.innerText,
       agents: agents?.querySelector(".context-section-heading")?.innerText,
       siblingSections: Boolean(
-        terminal && terminal.nextElementSibling === agents,
+        terminal && agents && terminal.nextElementSibling === agents,
       ),
       terminalsInAgentSection:
         agents?.querySelectorAll(".background-task-row").length ?? 0,

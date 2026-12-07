@@ -54,12 +54,16 @@ export function createBackgroundSnapshots({ rpc, resourceScope }) {
           previous?.logIdentity === result.logIdentity &&
           !result.reset &&
           result.offset === previous.nextOffset;
+        const combined = (append ? previous.output : "") + result.output;
+        let output = combined.slice(-65536);
+        if (/^[\uDC00-\uDFFF]/.test(output)) output = output.slice(1);
         return {
           ...result,
-          output: ((append ? previous.output : "") + result.output).slice(
-            -65536,
-          ),
-          truncated: result.truncated || previous?.truncated,
+          output,
+          offset: result.nextOffset - new TextEncoder().encode(output).length,
+          truncated:
+            output.length < combined.length ||
+            (append ? previous.truncated : result.truncated),
         };
       }),
   };

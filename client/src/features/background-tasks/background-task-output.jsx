@@ -1,23 +1,28 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowDown, LoaderCircle } from "lucide-react";
+import { backgroundExitCode } from "../../domain/background-task-timing.js";
+import React, {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { ArrowDown, LoaderCircle, RefreshCw } from "lucide-react";
 import { backgroundSnapshots, onEvent, useStore } from "../../store.js";
 import { useBackgroundPoll } from "./use-background-poll.js";
 import { workspaceDownloadProps } from "../../infrastructure/workspace-files.js";
 import { BackgroundCheckTime } from "./background-check-time.jsx";
 import { backgroundTaskParams } from "./background-task-address.js";
-
-const statuses = {
-  succeeded: "已完成",
-  completed: "已完成",
-  failed: "失败",
-  cancelled: "已停止",
-  stopped: "已停止",
-  interrupted: "已中断",
-  timed_out: "已超时",
-};
+import {
+  backgroundTaskLabels,
+  backgroundTaskStatus,
+  backgroundTaskActive,
+} from "../../../../shared/background-task-state.mjs";
+import { BackgroundTasks } from "./background-task-provider.jsx";
+import { useBackgroundLogPages } from "./use-background-log-pages.js";
 
 export function BackgroundTaskOutput({ task }) {
   const { connected } = useStore();
+  const { stop, stopping, error: stopError } = useContext(BackgroundTasks);
   const [result, setResult] = useState(
     () => backgroundSnapshots.peek(backgroundTaskParams(task)) || null,
   );
@@ -40,14 +45,16 @@ export function BackgroundTaskOutput({ task }) {
     setFrozen("");
     setFollowing(true);
   }
-  const status = result?.status || task.status;
+  const status = backgroundTaskStatus(result?.status || task.status);
+  const pages = useBackgroundLogPages(task, result, owner);
   useEffect(
     () =>
       onEvent(({ method, params }) => {
         if (
-          method === "thread/backgroundTerminals/updated" &&
           params?.threadId === (task.executionThreadId ?? task.threadId) &&
-          params.taskId === task.id
+          ((method === "thread/backgroundTerminals/updated" &&
+            params.taskId === task.id) ||
+            method === "thread/nativeExecution/updated")
         )
           setRetry((attempt) => attempt + 1);
       }),
@@ -63,7 +70,7 @@ export function BackgroundTaskOutput({ task }) {
         setResult(next);
         setError("");
         if (next.nextOffset < next.bytes) return false;
-        if (next.status === "running") {
+        if (backgroundTaskActive(next.status)) {
           finalReads.current = 0;
           return false;
         }
@@ -76,7 +83,7 @@ export function BackgroundTaskOutput({ task }) {
     },
     JSON.stringify([owner, retry]),
   );
-  const output = following ? result?.output : frozen;
+  const output = following ? pages.output : frozen;
   useLayoutEffect(() => {
     if (following && scroll.current)
       scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -87,10 +94,38 @@ export function BackgroundTaskOutput({ task }) {
       <div className="background-task-output-status">
         <span role="status">
           {status === "running" && <LoaderCircle className="spin" size={13} />}
-          {statuses[status] || "运行中"}
+          {backgroundTaskLabels[status]}
         </span>
         <div className="background-task-output-actions">
-          {result?.exitCode != null && <span>退出码 {result.exitCode}</span>}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="刷新任务输出"
+            title="刷新任务输出"
+            onClick={() => setRetry((n) => n + 1)}
+          >
+            <RefreshCw size={14} />
+          </button>
+          {backgroundTaskActive(status) && stop && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={Boolean(stopping) || (result ?? task).canStop === false}
+              title={(result ?? task).stopReason}
+              onClick={() =>
+                stop(
+                  result
+                    ? { ...task, ...result, threadId: task.threadId }
+                    : task,
+                )
+              }
+            >
+              停止
+            </button>
+          )}
+          {backgroundExitCode(result?.exitCode) !== null && (
+            <span>退出码 {result.exitCode}</span>
+          )}
           {result?.logTruncated && <span>原始日志已截断</span>}
           {result?.truncated && <span>显示最近输出</span>}
           {result?.logPath && (
@@ -105,15 +140,48 @@ export function BackgroundTaskOutput({ task }) {
           )}
         </div>
       </div>
+      {backgroundTaskActive(status) && (result ?? task).canStop === false && (
+        <small className="background-task-control-reason">
+          {(result ?? task).stopReason || "无法单独停止"}
+        </small>
+      )}
       <BackgroundCheckTime
         className="background-task-output-check"
         task={result ?? task}
       />
+      {pages.hasEarlier && (
+        <button
+          type="button"
+          className="secondary"
+          disabled={pages.loading}
+          onClick={async () => {
+            const earlier = await pages.earlier();
+            if (earlier !== undefined) {
+              setFrozen(earlier);
+              setFollowing(false);
+              requestAnimationFrame(() => {
+                if (scroll.current) scroll.current.scrollTop = 0;
+              });
+            }
+          }}
+        >
+          {pages.loading ? "正在读取…" : "查看更早输出"}
+        </button>
+      )}
+      {pages.error && (
+        <p role="alert" className="inline-error">
+          {pages.error}
+        </p>
+      )}
       <div className="background-task-output-body">
-        {result && !output ? (
+        {!result && !error ? (
+          <div className="background-task-empty" role="status">
+            正在读取任务输出…
+          </div>
+        ) : result && !output ? (
           <div className="background-task-empty">
             <p>
-              {status === "running"
+              {backgroundTaskActive(status)
                 ? "等待终端输出…"
                 : "命令未向终端写入内容。"}
             </p>
@@ -130,7 +198,7 @@ export function BackgroundTaskOutput({ task }) {
                   element.clientHeight -
                   element.scrollTop <=
                 8;
-              if (following && !bottom) setFrozen(result?.output || "");
+              if (following && !bottom) setFrozen(pages.output);
               setFollowing(bottom);
             }}
           >
@@ -149,9 +217,9 @@ export function BackgroundTaskOutput({ task }) {
           </button>
         )}
       </div>
-      {error && (
+      {(error || stopError) && (
         <div className="inline-error" role="alert">
-          {error}{" "}
+          {error || stopError}{" "}
           <button
             type="button"
             className="secondary"

@@ -95,6 +95,7 @@ function backgroundTaskViews(
     checkDelivery,
   }: Job) => ({
     id,
+    source: "managed",
     title,
     command,
     status,
@@ -114,6 +115,7 @@ function backgroundTaskViews(
         .filter((item) => !watched.has(item.processId))
         .map((item) => ({
           id: nativeTaskPrefix + item.itemId,
+          source: "native",
           title: item.command,
           status: "running",
         })),

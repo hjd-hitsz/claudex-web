@@ -213,3 +213,40 @@
   border: 1px solid var(--border-strong);
   border-radius: 50%;
 }
+
+.background-task-control-reason,
+.background-task-output-status > span {
+  white-space: nowrap;
+}
+
+.background-task-refresh {
+  margin-inline-start: auto;
+  grid-area: 1 / 2;
+}
+
+.background-task-output-status,
+.background-task-output-actions {
+  flex-wrap: wrap;
+  gap: 0.461538rem;
+}
+
+.background-task-control-reason {
+  color: var(--muted);
+  white-space: normal;
+}
+
+.context-background-tasks > .context-section-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.230769rem 0.461538rem;
+  align-items: center;
+}
+
+.context-background-tasks > .context-section-heading > strong {
+  white-space: nowrap;
+  flex: none;
+}
+
+.context-background-tasks > .context-section-heading > strong {
+  grid-area: 1 / 1;
+}

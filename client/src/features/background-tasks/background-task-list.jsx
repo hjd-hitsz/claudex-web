@@ -1,5 +1,13 @@
+import {
+  backgroundElapsedMs,
+  formatBackgroundElapsed,
+} from "../../domain/background-task-timing.js";
 import React from "react";
-import { Square, TerminalSquare } from "lucide-react";
+import { RefreshCw, Square, TerminalSquare, Users } from "lucide-react";
+import {
+  backgroundTaskStatus,
+  backgroundTaskActive,
+} from "../../../../shared/background-task-state.mjs";
 import { BackgroundCheckTime } from "./background-check-time.jsx";
 import { backgroundTaskKey } from "./background-task-address.js";
 
@@ -69,9 +77,10 @@ function TerminalRows({ tasks, stopping, stop, onSelect }) {
         const duplicate = names.get(task.title) > 1;
         const identifier = duplicate ? task.id.slice(-8) : null;
         const sameTitle = duplicate ? `（${identifier}）` : "";
-        const elapsed = task.startedAt
-          ? Math.max(0, Math.floor((Date.now() - task.startedAt) / 1000))
-          : null;
+        const elapsed = backgroundElapsedMs(task);
+        const status = backgroundTaskStatus(task.status);
+        const active = backgroundTaskActive(status);
+        const Icon = task.kind === "subagent" ? Users : TerminalSquare;
         return (
           <li className="background-task-row" key={backgroundTaskKey(task)}>
             <button
@@ -80,30 +89,41 @@ function TerminalRows({ tasks, stopping, stop, onSelect }) {
               title={task.title}
               onClick={() => onSelect(task)}
             >
-              <TerminalSquare size={15} />
+              <Icon size={15} />
               <span>
                 <span className="background-task-title">
                   <strong>{task.title}</strong>
-                  {identifier && <code>{identifier}</code>}
+                  {identifier && <code title={task.id}>{identifier}</code>}
                 </span>
                 {(elapsed !== null || task.nextCheckAt) && (
                   <span className="background-task-times">
-                    {elapsed !== null && <small>已运行 {elapsed} 秒</small>}
+                    {elapsed !== null && (
+                      <small>
+                        {active ? "已运行" : "用时"}{" "}
+                        {formatBackgroundElapsed(elapsed)}
+                      </small>
+                    )}
                     <BackgroundCheckTime task={task} />
                   </span>
                 )}
               </span>
             </button>
-            <button
-              type="button"
-              className="icon-button"
-              title="停止"
-              aria-label={`停止 ${task.title}${sameTitle}`}
-              disabled={Boolean(stopping)}
-              onClick={() => stop(task)}
-            >
-              <Square size={13} />
-            </button>
+            {active && (
+              <button
+                type="button"
+                className="icon-button"
+                title={
+                  task.canStop === false
+                    ? task.stopReason || "无法单独停止"
+                    : "停止"
+                }
+                aria-label={`停止 ${task.title}${sameTitle}`}
+                disabled={Boolean(stopping) || task.canStop === false}
+                onClick={() => stop(task)}
+              >
+                <Square size={13} />
+              </button>
+            )}
           </li>
         );
       })}
@@ -115,7 +135,7 @@ export function BackgroundTaskList({
   tasks,
   groups,
   error,
-  stale,
+  refresh,
   terminalActions,
 }) {
   if (!tasks.length && !error) return null;
@@ -129,8 +149,16 @@ export function BackgroundTaskList({
     <section className="context-background-tasks" aria-label="后台终端">
       <div className="context-section-heading">
         <strong>后台终端</strong>
-        {tasks.length > 0 && (
-          <small>{stale ? "待更新" : `${tasks.length} 个运行中`}</small>
+        {refresh && (
+          <button
+            type="button"
+            className="icon-button background-task-refresh"
+            aria-label="刷新后台任务"
+            title="刷新后台任务"
+            onClick={refresh}
+          >
+            <RefreshCw size={13} />
+          </button>
         )}
       </div>
       {groups.length > 0 && (

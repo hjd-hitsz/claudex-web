@@ -48,24 +48,29 @@ export function createDelegationBackgroundTasks({
           const snapshot = await request(task, list, { includeRelated: true });
           return {
             error: snapshot.error,
-            tasks: snapshot.tasks.map((terminal) => ({
-              ...terminal,
-              ...(terminal.threadId && {
-                executionThreadId: terminal.threadId,
-              }),
-              threadId,
-              owner: {
-                kind: "delegation",
-                id: terminal.owner
-                  ? `${task.id}/${terminal.owner.id}`
-                  : task.id,
-                label,
-                ...(terminal.owner && {
-                  agentLabel:
-                    terminal.owner.label || terminal.owner.id.slice(0, 8),
-                }),
-              },
-            })),
+            ...Object.fromEntries(
+              ["tasks", "completed"].map((kind) => [
+                kind,
+                (snapshot[kind] || []).map((terminal) => ({
+                  ...terminal,
+                  ...(terminal.threadId && {
+                    executionThreadId: terminal.threadId,
+                  }),
+                  threadId,
+                  owner: {
+                    kind: "delegation",
+                    id: terminal.owner
+                      ? `${task.id}/${terminal.owner.id}`
+                      : task.id,
+                    label,
+                    ...(terminal.owner && {
+                      agentLabel:
+                        terminal.owner.label || terminal.owner.id.slice(0, 8),
+                    }),
+                  },
+                })),
+              ]),
+            ),
           };
         }),
       );
@@ -77,6 +82,9 @@ export function createDelegationBackgroundTasks({
       ).length;
       return {
         tasks,
+        completed: snapshots.flatMap((s) =>
+          s.status === "fulfilled" ? s.value.completed : [],
+        ),
         ...(incomplete && {
           status: tasks.length ? "partial" : "failed",
           error: `无法完整读取 ${incomplete} 个委派执行端的后台终端`,

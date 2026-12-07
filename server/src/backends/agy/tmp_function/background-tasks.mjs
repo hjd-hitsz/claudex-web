@@ -1,8 +1,4 @@
-// ACP 缺口：会话缺少后台任务列举、日志读取和停止接口。
-// 探测证据：agy 1.5.18 的 session/tasks/list、thread/backgroundTasks/list、
-// thread/backgroundTerminals/list 均返回 -32601 Method not found。
-// 切换条件：验证原生接口支持会话归属、日志读取和单项停止，再按
-// docs/future_plan.md「后台任务面板与 /stop」核对产品范围和迁移。
+// Existing managed tasks retain their owning Codex executor and background_cancel channel.
 import { join } from "node:path";
 import {
   privateDirectory,
@@ -28,6 +24,9 @@ function summary({
 }) {
   return {
     id,
+    backendId: "agy",
+    source: "managed",
+    canStop: status === "running",
     command,
     title,
     status,
@@ -60,7 +59,7 @@ export function agyBackgroundMethods({
   async function locate(threadId) {
     const state = await store.read();
     const session = store.session(state, threadId);
-    const delegates = Object.values(state.tasks).filter(
+    const delegates = Object.values(state.tasks || {}).filter(
       (task) =>
         task.parentId === session.id &&
         task.target === "codex" &&
@@ -130,15 +129,21 @@ export function agyBackgroundMethods({
       async ({ threadId }) => {
         const { entries, error } = await locate(threadId);
         const tasks = entries.filter(running).map(({ job }) => summary(job));
+        const completed = entries
+          .filter((entry) => !running(entry))
+          .map(({ job }) => summary(job));
         return {
           tasks,
+          ...(completed.length && { completed }),
           status: error
             ? tasks.length
               ? "partial"
               : "failed"
             : tasks.length
               ? "ready"
-              : "empty",
+              : completed.length
+                ? "ready"
+                : "empty",
           ...(error && { error }),
         };
       },
@@ -152,9 +157,18 @@ export function agyBackgroundMethods({
           await resolveDirectory(directory),
           `output-${job.id}.log`,
         );
-        const { output, offset } = await readLog(logPath, undefined, 8192);
+        const log = await readLog(
+          logPath,
+          params.logOffset,
+          8192,
+          params.logCursor === true
+            ? { identity: params.logIdentity, revision: params.logRevision }
+            : undefined,
+        );
+        const { output, offset } = log;
         return {
           ...summary(job),
+          ...log,
           output,
           logPath,
           truncated: offset > 0,

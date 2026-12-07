@@ -7,10 +7,15 @@ import {
   backgroundNoticeResults,
   isBackgroundCheck,
 } from "../../domain/background-results.js";
-import { formatElapsed } from "../../domain/turn-timing.js";
+import {
+  backgroundElapsedMs,
+  backgroundExitCode,
+  formatBackgroundElapsed,
+} from "../../domain/background-task-timing.js";
 import { BackgroundTasks } from "../background-tasks/background-task-provider.jsx";
 import { DeliverySummary } from "./delivery-summary.jsx";
 import { set } from "../../store.js";
+import { backgroundTaskLabels } from "../../../../shared/background-task-state.mjs";
 
 const jobStatuses = {
   running: "检查时仍在运行",
@@ -21,18 +26,19 @@ const jobStatuses = {
   interrupted: "已中断",
 };
 
-export function BackgroundTaskReceipt({ items, threadId }) {
+export function BackgroundTaskReceipt({ items, threadId, turnId }) {
   const { completed = [] } = useContext(BackgroundTasks);
   const cards = items.flatMap((item) =>
     backgroundNoticeResults(item).map((result) => {
-      const { job_id: id, title, status, exit_code: exitCode } = result;
+      const { job_id: id, title, status } = result;
+      const exitCode = backgroundExitCode(result.exit_code);
       const job = threadId && completed.find((task) => task.id === id);
       const elapsed = isBackgroundCheck(item)
         ? result.running_for_ms
-        : (result.duration_ms ?? (job && job.completedAt - job.startedAt));
+        : (result.duration_ms ?? (job ? backgroundElapsedMs(job) : null));
       const meta = [jobStatuses[status] || status];
-      if (Number.isFinite(elapsed))
-        meta.push(formatElapsed(Math.max(0, elapsed)));
+      if (Number.isFinite(elapsed) && elapsed >= 0)
+        meta.push(formatBackgroundElapsed(elapsed));
       if (exitCode != null) meta.push(`退出码 ${exitCode}`);
       return (
         <DeliverySummary
@@ -58,6 +64,33 @@ export function BackgroundTaskReceipt({ items, threadId }) {
       );
     }),
   );
+  for (const task of completed.filter(
+    (task) => task.source === "native" && task.originTurnId === turnId,
+  )) {
+    cards.push(
+      <DeliverySummary
+        key={`native:${task.threadId}:${task.id}`}
+        source="background"
+        title={task.title || "后台终端"}
+        status={[backgroundTaskLabels[task.status] || task.status]}
+        preview={
+          task.summary
+            ? deliverySnippet(task.summary, deliveryCardPreviewLimit)
+            : undefined
+        }
+        action="查看输出"
+        onOpen={
+          threadId &&
+          (() =>
+            set({
+              contextOpen: true,
+              panel: "background-task",
+              panelBackgroundTask: { ...task, rootThreadId: threadId },
+            }))
+        }
+      />,
+    );
+  }
   return cards.length ? (
     <div className="background-completion-receipt">{cards}</div>
   ) : null;

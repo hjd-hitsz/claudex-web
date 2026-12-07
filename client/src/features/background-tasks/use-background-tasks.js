@@ -18,6 +18,7 @@ const empty = {
   readError: "",
   stale: false,
   stopError: null,
+  loading: true,
 };
 
 export function useBackgroundTasks(threadId, enabled) {
@@ -30,6 +31,7 @@ export function useBackgroundTasks(threadId, enabled) {
     [threadId, owner],
   );
   const [snapshot, setSnapshot] = useState({ ...empty, scope });
+  const [revision, refresh] = useState(0);
   const state = snapshot.scope === scope ? snapshot : empty;
   if (snapshot.scope !== scope) setSnapshot({ ...empty, scope });
 
@@ -59,27 +61,37 @@ export function useBackgroundTasks(threadId, enabled) {
           ...task,
           threadId: task.threadId ?? threadId,
         }));
-        update(({ stopError, tasks: previous }) => ({
-          tasks: status === "failed" ? previous : tasks,
-          stale: status === "failed" && previous.length > 0,
-          completed,
-          readError: error
-            ? status === "failed" && previous.length
-              ? error + "。当前显示上次读取的任务。"
-              : error
-            : "",
-          stopError: tasks.some(
-            (task) => backgroundTaskKey(task) === stopError?.key,
-          )
-            ? stopError
-            : null,
-        }));
+        update(
+          ({ stopError, tasks: previous, completed: previousCompleted }) => ({
+            tasks: status === "failed" ? previous : tasks,
+            stale: status === "failed" && previous.length > 0,
+            completed:
+              status === "failed"
+                ? previousCompleted
+                : completed.map((task) => ({
+                    ...task,
+                    threadId: task.threadId ?? threadId,
+                  })),
+            loading: false,
+            readError: error
+              ? status === "failed" && previous.length
+                ? error + "。当前显示上次读取的任务。"
+                : error
+              : "",
+            stopError: tasks.some(
+              (task) => backgroundTaskKey(task) === stopError?.key,
+            )
+              ? stopError
+              : null,
+          }),
+        );
         for (const task of tasks)
           if (!task.owner && task.threadId === threadId)
             scope.watched.add(task.id);
         const pending = completed
           .filter(
             (task) =>
+              task.source !== "native" &&
               !scope.seen.has(task.id) &&
               (scope.watched.has(task.id) ||
                 Date.now() - task.completedAt < 300000),
@@ -102,11 +114,12 @@ export function useBackgroundTasks(threadId, enabled) {
         if (current())
           update(({ tasks }) => ({
             readError: failure.message,
+            loading: false,
             stale: tasks.length > 0,
           }));
       }
     },
-    scope,
+    JSON.stringify([owner, revision]),
   );
 
   async function stop(task) {
@@ -114,9 +127,7 @@ export function useBackgroundTasks(threadId, enabled) {
     update(() => ({ stopping: key, stopError: null }));
     try {
       await rpc("thread/backgroundTasks/cancel", backgroundTaskParams(task));
-      update(({ tasks }) => ({
-        tasks: tasks.filter((entry) => backgroundTaskKey(entry) !== key),
-      }));
+      refresh((n) => n + 1);
     } catch (failure) {
       update(() => ({ stopError: { key, message: failure.message } }));
     } finally {
@@ -130,6 +141,8 @@ export function useBackgroundTasks(threadId, enabled) {
     stopping: state.stopping,
     error: state.stopError?.message || state.readError,
     stale: state.stale,
+    loading: state.loading,
+    refresh: () => refresh((n) => n + 1),
     stop,
   };
 }

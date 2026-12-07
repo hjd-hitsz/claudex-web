@@ -175,7 +175,11 @@ try {
         await zoom.selectOption(String(scale));
         await page.goto(origin);
         await counter.click();
-        await terminal.getByText("5 个运行中", { exact: true }).waitFor();
+        await terminal.locator(".background-task-row").nth(4).waitFor();
+        assert.doesNotMatch(
+          await terminal.innerText(),
+          /个运行中|项目托管|原生任务/,
+        );
         await agent.getByText("运行中", { exact: true }).waitFor();
         assert.equal(
           await agentTerminals.locator(".background-task-row").count(),
@@ -276,6 +280,14 @@ try {
   await agentTerminals.locator(".background-task-row").first().waitFor();
   await page.evaluate(() => window.removeFixtureTerminals());
   await terminal.waitFor({ state: "detached" });
+  assert.equal(
+    await overview
+      .locator(
+        ".background-task-placeholder,.background-task-counts,.background-task-history-count",
+      )
+      .count(),
+    0,
+  );
   await counter.waitFor({ state: "detached" });
   await agent.getByText("已完成", { exact: true }).waitFor();
   await capture(overview, "completed-after-terminal-exit");
@@ -344,7 +356,8 @@ try {
     await overview.getByRole("navigation", { name: "工作区工具" }).waitFor();
     if (scopes.length) {
       await terminal
-        .getByText(`${scopes.length} 个运行中`, { exact: true })
+        .locator(".background-task-row")
+        .nth(scopes.length - 1)
         .waitFor();
       await counter.waitFor();
     }
@@ -355,7 +368,10 @@ try {
     assert.equal(await agents.count(), Number(hasAgentsSection));
     assert.equal(await counter.count(), Number(Boolean(scopes.length)));
     const snapshot = await backgroundSidebarDom(page);
-    assert.equal(snapshot.siblingSections, Boolean(scopes.length));
+    assert.equal(
+      snapshot.siblingSections,
+      hasAgentsSection && Boolean(scopes.length),
+    );
     assert.equal(snapshot.terminalsInAgentSection, 0);
     assert.equal(snapshot.agentsInTerminalSection, 0);
     assert.deepEqual(

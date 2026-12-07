@@ -78,12 +78,11 @@ export function ProcessGroup({
     latest?.type === "reasoning" ? reasoningSections(latest).at(-1) : null;
   return (
     <div className="process-group">
-      {background && (
-        <BackgroundTaskReceipt
-          items={history}
-          threadId={readOnly ? undefined : threadId}
-        />
-      )}
+      <BackgroundTaskReceipt
+        items={history}
+        threadId={readOnly ? undefined : threadId}
+        turnId={group.turnId}
+      />
       {peerMessages.map((item) => (
         <PeerMessage key={item.id} item={item} cwd={cwd} />
       ))}

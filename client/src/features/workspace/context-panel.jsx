@@ -75,11 +75,13 @@ export function ContextCard() {
           <small>{s.terminalOpen ? "已打开" : "打开"}</small>
         </button>
       </nav>
-      <BackgroundTaskList
-        {...backgroundTasks}
-        groups={groups}
-        terminalActions={terminalActions}
-      />
+      {s.current && (
+        <BackgroundTaskList
+          {...backgroundTasks}
+          groups={groups}
+          terminalActions={terminalActions}
+        />
+      )}
       <ContextAgentList
         rows={agents}
         hasRunningTerminals={backgroundTasks.tasks.length > 0}

@@ -35,6 +35,7 @@ function delegationRequest(delegation, method, params, target, readLocal) {
       return {
         ...local,
         tasks,
+        completed: [...(local.completed || []), ...(related.completed || [])],
         ...(error && { status: tasks.length ? "partial" : "failed", error }),
       };
     });

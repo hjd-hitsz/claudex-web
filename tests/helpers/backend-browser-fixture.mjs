@@ -107,7 +107,6 @@ export function backendFixture(data) {
       enabled: false,
       ready: false,
       ...data.backendSettings?.agy,
-      ...JSON.parse(sessionStorage.delegationSettings || "{}"),
     });
   const delegationModes = new Map(
     data.legacySecretary ? [["legacy", true]] : [],
@@ -134,7 +133,15 @@ export function backendFixture(data) {
     ready: backends.some((backend) => backend.ready),
     bridgeReady: true,
     nativeDelegation: data.nativeDelegation,
+    delegationSettingsStatus: data.delegationSettingsStatus,
+    ...((!data.legacyDelegationSnapshot || data.legacyConfiguredDelegation) && {
+      delegationSettings: JSON.parse(
+        sessionStorage.delegationSettings ||
+          JSON.stringify(data.delegationSettings || {}),
+      ),
+    }),
     backends,
+    deployment: data.deployment,
     defaultBackendId:
       backends.find((backend) => backend.enabled)?.id || "codex",
     defaultCwd: "/demo/project",
@@ -195,9 +202,14 @@ export function backendFixture(data) {
       if (m.method === "lan/workspace/codeLine")
         result = { matches: data.codeLineMatches?.[p.line] || [] };
       if (m.method === "lan/backends/list") result = { backends };
+      if (m.method === "lan/delegation/settings/save") {
+        sessionStorage.delegationSettings = JSON.stringify(p);
+        this.emit("lan/state", state());
+        result = { delegationSettings: p };
+      }
       if (
         data.delegationDefaultPrompt &&
-        m.method === "lan/backends/agy/role/save"
+        m.method === "lan/delegation/role/save"
       ) {
         if (p.content === data.delegationDefaultPrompt)
           delete sessionStorage.delegationRole;
@@ -205,7 +217,7 @@ export function backendFixture(data) {
       }
       if (
         data.delegationDefaultPrompt &&
-        m.method.startsWith("lan/backends/agy/role/")
+        m.method.startsWith("lan/delegation/role/")
       )
         result = {
           content:
@@ -216,12 +228,6 @@ export function backendFixture(data) {
       if (m.method === "lan/backends/save") {
         const backend = backends.find((b) => b.id === p.id);
         Object.assign(backend, p);
-        if (data.nativeDelegation && p.delegates)
-          sessionStorage.delegationSettings = JSON.stringify({
-            delegates: p.delegates,
-            delegationPrompts: p.delegationPrompts,
-            delegationSourcePrompts: p.delegationSourcePrompts,
-          });
         if (Object.hasOwn(p, "enabled")) backend.ready = p.enabled;
         this.emit("lan/state", state());
         result = { backends };
@@ -410,7 +416,9 @@ export function backendFixture(data) {
               delegationModes.get(p.threadId) === true,
           },
           cwd: thread.cwd,
-          model: thread.model || "gpt",
+          model:
+            thread.model ||
+            (backendIdOf(thread.id) === "claude" ? "sonnet" : "gpt"),
         };
       if (m.method === "thread/items/list")
         result = {
@@ -461,7 +469,11 @@ export function backendFixture(data) {
           },
         };
       if (m.method === "thread/backgroundTasks/list")
-        result = { tasks: data.backgroundTasks?.[p.threadId] || [] };
+        result = data.backgroundSnapshots?.[p.threadId] || {
+          tasks: data.backgroundTasks?.[p.threadId] || [],
+        };
+      if (m.method === "thread/backgroundTasks/read" && data.backgroundOutputs)
+        result = data.backgroundOutputs[p.taskId];
       if (m.method === "thread/turns/list")
         result = {
           data: [
@@ -473,7 +485,9 @@ export function backendFixture(data) {
                 ? "inProgress"
                 : "completed",
               startedAt: data.turnStartedAt || 1,
-              completedAt: data.activeTurns?.[p.threadId] ? null : 2,
+              completedAt: data.activeTurns?.[p.threadId]
+                ? null
+                : (data.turnCompletedAt ?? 2),
               items: messages[p.threadId] || [],
             },
           ],
@@ -495,9 +509,33 @@ export function backendFixture(data) {
             },
           ],
         };
+      if (m.method === "turn/start" && data.delegationReceiverUrl) {
+        fetch(data.delegationReceiverUrl, {
+          method: "POST",
+          body: JSON.stringify({
+            ...p,
+            delegationMode: delegationModes.get(p.threadId) === true,
+          }),
+        })
+          .then(async (response) => {
+            window.fixtureDelegationReceipt = await response.json();
+            this.onmessage({ data: JSON.stringify({ id: m.id, result }) });
+          })
+          .catch((error) =>
+            this.onmessage({
+              data: JSON.stringify({
+                id: m.id,
+                error: { message: error.message },
+              }),
+            }),
+          );
+        return;
+      }
       setTimeout(
         () => this.onmessage({ data: JSON.stringify({ id: m.id, result }) }),
-        0,
+        m.method === "thread/backgroundTasks/list"
+          ? data.backgroundListDelay || 0
+          : 0,
       );
     }
     setBackendInstallation(id, patch) {
@@ -505,8 +543,23 @@ export function backendFixture(data) {
       backend.installation = { ...backend.installation, ...patch };
       this.emit("lan/state", state());
     }
+    setBackendUpdate(id, update) {
+      backends.find((backend) => backend.id === id).update = update;
+      data.deployment = {
+        ...data.deployment,
+        components: { ...data.deployment?.components, [id]: update },
+      };
+      this.emit("lan/updates/state", data.deployment);
+    }
     setBackendReady(id, ready) {
       backends.find((backend) => backend.id === id).ready = ready;
+      this.emit("lan/state", state());
+    }
+    setDelegationSettings(settings, legacy = false, status) {
+      data.legacyDelegationSnapshot = legacy;
+      data.delegationSettingsStatus = status;
+      if (settings)
+        sessionStorage.delegationSettings = JSON.stringify(settings);
       this.emit("lan/state", state());
     }
     emit(method, params) {
