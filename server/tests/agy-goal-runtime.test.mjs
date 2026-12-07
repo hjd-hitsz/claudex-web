@@ -458,6 +458,7 @@ test("hook IPC超时返回结构化终止并向Worker报告故障", async (t) =>
   });
   server.listen(socket);
   await once(server, "listening");
+  await chmod(socket, 0o600);
   t.after(() => new Promise((r) => server.close(r)));
   const child = spawn(
     process.execPath,
