@@ -187,6 +187,7 @@ export function createApplication() {
       ? result?.matches
       : [];
   }
+  const account = createAccount({ get, set, rpc, transport });
   const models = createModelPreferences({ get, set, rpc, transport, report });
   const backends = createBackends({
     transport,
@@ -195,7 +196,9 @@ export function createApplication() {
     rpc,
     models,
     report,
-    onSelectionChanged: () => account.handle({ method: "account/updated" }),
+    refreshAccount: account.refreshAccount,
+    onSelectionChanged: () =>
+      account.handle({ method: "account/selectionChanged" }),
   });
   const records = createThreadRecords({ get, set, rpc });
   const cache = createHistoryLoadCache(
@@ -253,7 +256,6 @@ export function createApplication() {
     models,
     feedback,
   });
-  const account = createAccount({ get, set, rpc, transport });
   const compaction = createCompaction({
     get,
     set,
@@ -348,6 +350,7 @@ export function createApplication() {
     selectEffort: models.selectEffort,
     syncProjectModels: models.syncProjectModels,
     refreshUsage: account.refreshUsage,
+    refreshAccount: account.refreshAccount,
     setCompletionNotifications: notifications.setEnabled,
     startNotifications: notifications.start,
     startTranslationSettings: translation.start,

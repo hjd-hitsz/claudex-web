@@ -1,6 +1,10 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Settings, Wallet } from "lucide-react";
-import { useStore, set, refreshUsage } from "../../store.js";
+import { RefreshCw, Settings, Wallet } from "lucide-react";
+import { useStore, set, refreshUsage, refreshAccount } from "../../store.js";
+import {
+  agyAccountName,
+  agyAccountStatus,
+} from "../../domain/account-identity.js";
 import antigravityIcon from "../../assets/antigravity.svg";
 import { providerBrandIcons } from "../../assets/providers/brand-icons.js";
 import {
@@ -75,7 +79,9 @@ export function AccountFooter() {
   const connected = s.connected && backendReady(s);
   const quotaEnabled = codex
     ? !s.account || s.account.type === "chatgpt"
-    : agy || s.account?.usageSupported === true;
+    : agy
+      ? s.account?.usageSupported !== false
+      : s.account?.usageSupported === true;
   const provider =
     !codex && !agy && s.providers?.find(({ id }) => id === s.providerId);
   const brandIcon = agy
@@ -101,13 +107,16 @@ export function AccountFooter() {
       s.account?.type,
       backendId,
       s.providerId,
-      !codex && s.cwd,
+      !codex && !agy && s.cwd,
     ],
   );
   useEffect(() => {
-    if (!connected || !quotaEnabled) return;
+    if (!connected || (!quotaEnabled && !agy)) return;
     const refresh = () => {
-      if (document.visibilityState !== "hidden") refreshUsage();
+      if (document.visibilityState !== "hidden") {
+        if (agy) refreshAccount().then(refreshUsage);
+        else refreshUsage();
+      }
     };
     refresh();
     const interval = setInterval(refresh, 60000);
@@ -118,7 +127,7 @@ export function AccountFooter() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [connected, quotaEnabled, backendId, s.providerId, s.cwd]);
+  }, [connected, quotaEnabled, backendId, s.providerId, !agy && s.cwd]);
 
   useEffect(() => {
     if (!connected || !quotaEnabled) return;
@@ -154,11 +163,11 @@ export function AccountFooter() {
   const name = codex
     ? s.account?.email?.split("@")[0] || plan || "Codex"
     : agy
-      ? "Antigravity"
+      ? agyAccountName(s.account)
       : provider?.name || s.account?.email?.split("@")[0] || "Claude Code";
   const apiAccount = s.account && !quotaEnabled;
   const stale =
-    (s.usageError || !connected) &&
+    (s.usageError || s.usage?.status === "stale" || !connected) &&
     (hasWindows ||
       balances.length > 0 ||
       amounts.length > 0 ||
@@ -167,6 +176,7 @@ export function AccountFooter() {
   return (
     <div
       className="account-card"
+      aria-busy={agy && s.accountLoading}
       ref={footer}
       onKeyDown={(event) => {
         if (event.key === "Escape" && expanded) {
@@ -182,7 +192,7 @@ export function AccountFooter() {
           id={detailsId}
           className="account-quota"
           aria-label="账户额度"
-          aria-busy={s.usageLoading}
+          aria-busy={s.usageLoading || (agy && s.accountLoading)}
         >
           <div className="account-quota-heading">
             <span>额度</span>
@@ -229,6 +239,44 @@ export function AccountFooter() {
               重试读取
             </button>
           )}
+          {agy && (
+            <>
+              <p className="quota-observed" role="status">
+                {s.accountLoading
+                  ? "正在读取账号…"
+                  : s.account?.error || "账号观测"}
+                {s.account?.observedAt && (
+                  <>
+                    {" "}
+                    ·{" "}
+                    <time dateTime={s.account.observedAt}>
+                      {new Date(s.account.observedAt).toLocaleString("zh-CN", {
+                        hour12: false,
+                      })}
+                    </time>
+                  </>
+                )}
+              </p>
+              {s.usage?.observedAt && (
+                <p className="quota-observed">
+                  额度观测 ·{" "}
+                  <time dateTime={s.usage.observedAt}>
+                    {new Date(s.usage.observedAt).toLocaleString("zh-CN", {
+                      hour12: false,
+                    })}
+                  </time>
+                </p>
+              )}
+              <button
+                disabled={s.accountLoading}
+                onClick={() =>
+                  refreshAccount({ force: true }).then(refreshUsage)
+                }
+              >
+                {s.accountLoading ? "正在刷新账号…" : "刷新账号"}
+              </button>
+            </>
+          )}
           {credits !== null && (
             <div className="quota-credits">
               <span>剩余点数</span>
@@ -272,6 +320,7 @@ export function AccountFooter() {
             set({ modal: { type: "settings" } });
           }}
           aria-label="账户与设置"
+          title={agy ? s.account?.email || undefined : undefined}
         >
           <span className="avatar">
             {brandIcon ? (
@@ -283,11 +332,35 @@ export function AccountFooter() {
           <span>
             <b>{name}</b>
             <small>
-              <i className={connected ? "online" : ""} />
-              {connected ? "已连接" : "正在连接…"}
+              <i
+                className={
+                  connected &&
+                  (!agy || (s.account?.status === "ready" && !s.accountLoading))
+                    ? "online"
+                    : ""
+                }
+              />
+              {agy
+                ? s.accountLoading
+                  ? "正在读取账号…"
+                  : agyAccountStatus(s.account, connected)
+                : connected
+                  ? "已连接"
+                  : "正在连接…"}
             </small>
           </span>
         </button>
+        {agy && !quotaEnabled && (
+          <button
+            className="account-settings"
+            disabled={s.accountLoading}
+            aria-label={s.accountLoading ? "正在刷新账号…" : "刷新账号"}
+            title="刷新账号"
+            onClick={() => refreshAccount({ force: true }).then(refreshUsage)}
+          >
+            <RefreshCw size={17} />
+          </button>
+        )}
         {quotaEnabled && !apiAccount && (
           <button
             ref={toggle}

@@ -36,6 +36,7 @@ export const {
   rpc,
   findCodeLine,
   refreshUsage,
+  refreshAccount,
   setThinkingTranslation,
   setCompletionNotifications,
   startNotifications,

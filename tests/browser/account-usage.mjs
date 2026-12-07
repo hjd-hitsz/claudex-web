@@ -10,11 +10,13 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const before = process.env.BROWSER_BEFORE === "1";
+const agy = process.env.BROWSER_AGY === "1";
 const source = before ? ".cache/account-usage-compact-before" : ".";
 const build = join(root, before ? source + "/dist" : "client/dist");
 const output = join(
   root,
-  ".cache/account-usage-compact-browser",
+  process.env.BROWSER_OUTPUT_DIR ||
+    (agy ? ".cache/agy-w6-w7/browser" : ".cache/account-usage-compact-browser"),
   before ? "before" : "after",
 );
 await mkdir(output, { recursive: true });
@@ -22,7 +24,7 @@ const buildInfo = JSON.parse(
   await readFile(join(root, source, "build-info.json"), "utf8"),
 );
 
-function fixture() {
+function fixture(agy = false) {
   localStorage.clear();
   localStorage.setItem("cx-theme", JSON.stringify("light"));
   const threads = ["整理项目文档", "检查代码变更", "完善页面交互"].map(
@@ -35,10 +37,19 @@ function fixture() {
     }),
   );
   const data = (window.quotaFixture = {
+    accountDelay: agy ? 700 : 0,
     requests: [],
     poll: false,
     fail: false,
     plan: "pro",
+    account: {
+      type: "agy",
+      email: "alex@gmail.com",
+      status: "ready",
+      observedAt: "2026-12-07T00:00:00Z",
+      identitySource: "native-statusline",
+      usageSupported: true,
+    },
     snapshot: {
       rateLimits: {
         limitId: "codex",
@@ -53,7 +64,13 @@ function fixture() {
       },
     },
     emit(method, params) {
-      this.socket.onmessage({ data: JSON.stringify({ method, params }) });
+      this.socket.onmessage({
+        data: JSON.stringify({
+          method,
+          params,
+          ...(agy && { backendId: "agy" }),
+        }),
+      });
     },
     changePlan(plan) {
       this.plan = plan;
@@ -92,6 +109,32 @@ function fixture() {
       this.emit("account/updated", { authMode: "chatgpt", planType: plan });
     },
   });
+  if (agy)
+    data.snapshot = {
+      status: "ready",
+      observedAt: "2026-12-07T00:00:01Z",
+      rateLimits: {
+        limitId: "agy",
+        windows: [
+          {
+            id: "gemini-5h",
+            label: "Gemini 5 小时额度",
+            shortLabel: "5h",
+            windowDurationMins: 300,
+            usedPercent: 25,
+            resetsAt: Math.floor(Date.now() / 1000) + 7200,
+          },
+          {
+            id: "gemini-weekly",
+            label: "Gemini 周额度",
+            shortLabel: "周",
+            windowDurationMins: 10080,
+            usedPercent: 40,
+            resetsAt: Math.floor(Date.now() / 1000) + 345600,
+          },
+        ],
+      },
+    };
   const interval = window.setInterval;
   window.setInterval = (callback, milliseconds, ...args) => {
     if (milliseconds === 30000) data.countdownTick = callback;
@@ -111,11 +154,12 @@ function fixture() {
         () =>
           data.emit("lan/state", {
             ready: true,
+            defaultBackendId: agy ? "agy" : "codex",
             backends: [
               {
-                id: "codex",
-                type: "codex",
-                name: "Codex",
+                id: agy ? "agy" : "codex",
+                type: agy ? "agy" : "codex",
+                name: agy ? "Antigravity" : "Codex",
                 enabled: true,
                 ready: true,
               },
@@ -134,11 +178,13 @@ function fixture() {
       let result = {};
       if (m.method === "account/read")
         result = {
-          account: {
-            type: "chatgpt",
-            email: "alex@example.test",
-            planType: data.plan,
-          },
+          account: agy
+            ? data.account
+            : {
+                type: "chatgpt",
+                email: "alex@example.test",
+                planType: data.plan,
+              },
         };
       if (m.method === "account/rateLimits/read")
         result = structuredClone(data.snapshot);
@@ -176,12 +222,13 @@ function fixture() {
           this.onmessage({
             data: JSON.stringify({
               id: m.id,
-              ...(m.method === "account/rateLimits/read" && data.fail
+              ...((m.method === "account/rateLimits/read" && data.fail) ||
+              (m.method === "account/read" && data.identityFail)
                 ? { error: { message: "模拟额度读取失败" } }
                 : { result }),
             }),
           }),
-        0,
+        m.method === "account/read" ? data.accountDelay : 0,
       );
     }
   };
@@ -198,7 +245,10 @@ const server = http.createServer(async (req, res) => {
     if (path === "/")
       content = content
         .toString()
-        .replace("<head>", `<head><script>(${fixture.toString()})()</script>`);
+        .replace(
+          "<head>",
+          `<head><script>(${fixture.toString()})(${agy})</script>`,
+        );
     res
       .writeHead(200, {
         "Content-Type":
@@ -392,10 +442,189 @@ try {
   await page("Page.navigate", {
     url: `http://127.0.0.1:${server.address().port}`,
   });
+  if (agy) {
+    await waitFor(
+      "document.querySelector('.account-card')?.getAttribute('aria-busy')==='true'",
+    );
+    await screenshot("cold-desktop-light-loading");
+  }
   await waitFor(
     "document.querySelector('.account-button')?.textContent.includes('alex')",
   );
-  if (before) {
+  if (agy) {
+    // Capture the production account control in four visible states.
+    for (const [layout, width, height] of [
+      ["desktop", 1440, 900],
+      ["mobile", 390, 844],
+    ]) {
+      await page("Emulation.setDeviceMetricsOverride", {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: layout === "mobile",
+      });
+      for (const theme of ["light", "dark"]) {
+        await evaluate(
+          `document.documentElement.dataset.theme=${JSON.stringify(theme)};quotaFixture.account={type:'agy',status:'ready',email:'alex@gmail.com',usageSupported:true,observedAt:'2026-12-07T00:00:00Z'};quotaFixture.accountDelay=0;quotaFixture.emit('account/updated',{})`,
+        );
+        await waitFor(
+          "document.querySelector('.account-button b')?.textContent==='alex' && document.querySelector('.account-card').getAttribute('aria-busy')==='false'",
+        );
+        await ensureSidebar();
+        await click(".quota-toggle");
+        await screenshot(`states-${layout}-${theme}-ready`);
+        await evaluate("quotaFixture.accountDelay=1800");
+        await click(".account-quota button");
+        await waitFor(
+          "document.querySelector('.account-card').getAttribute('aria-busy')==='true'",
+        );
+        assert(
+          await evaluate(
+            "document.querySelector('.account-quota button').disabled && document.querySelector('.account-quota').textContent.includes('正在刷新账号') && !!document.querySelector('.account-quota time')",
+          ),
+        );
+        await screenshot(`states-${layout}-${theme}-loading`);
+        await waitFor(
+          "document.querySelector('.account-card').getAttribute('aria-busy')==='false'",
+        );
+        await evaluate(
+          "quotaFixture.accountDelay=0;quotaFixture.identityFail=true",
+        );
+        await click(".account-quota button");
+        await waitFor(
+          "document.querySelector('.account-button small').textContent.includes('待更新')",
+        );
+        await screenshot(`states-${layout}-${theme}-stale`);
+        await evaluate(
+          "quotaFixture.identityFail=false;quotaFixture.account={type:'agy',status:'authRequired',usageSupported:false};quotaFixture.emit('account/updated',{})",
+        );
+        await waitFor(
+          "document.querySelector('.account-button b')?.textContent==='登录已失效'",
+        );
+        await screenshot(`states-${layout}-${theme}-authRequired`);
+        if (layout === "mobile") {
+          await click('.sidebar-top button[title="收起侧栏"]');
+          await waitFor(
+            "document.querySelector('.sidebar').getBoundingClientRect().right<=0.5",
+          );
+          assert(
+            await evaluate(
+              "!document.querySelector('.sidebar').contains(document.activeElement)",
+            ),
+          );
+        }
+      }
+    }
+    await evaluate(
+      "quotaFixture.accountDelay=0;quotaFixture.account={type:'agy',status:'ready',email:'alex@gmail.com',usageSupported:true,observedAt:'2026-12-07T00:00:00Z'};quotaFixture.emit('account/updated',{})",
+    );
+    await waitFor(
+      "document.querySelector('.account-button b')?.textContent==='alex'",
+    );
+    const layouts = [];
+    for (const theme of ["light", "dark"]) {
+      for (const zoom of [0.8, 1, 1.25, 1.5, 2]) {
+        await page("Emulation.setDeviceMetricsOverride", {
+          width: Math.round(1440 / zoom),
+          height: Math.round(900 / zoom),
+          deviceScaleFactor: zoom,
+          mobile: false,
+        });
+        await evaluate(
+          `document.documentElement.dataset.theme=${JSON.stringify(theme)}`,
+        );
+        await ensureSidebar();
+        await click(".quota-toggle");
+        await waitFor("document.querySelector('.account-quota')");
+        const layout = await evaluate(
+          "(()=>{const e=document.querySelector('.account-row'),r=e.getBoundingClientRect();return {overflow:document.documentElement.scrollWidth>innerWidth,clipped:e.scrollWidth>e.clientWidth,bottom:r.bottom,viewport:innerHeight,dpr:devicePixelRatio,name:document.querySelector('.account-button b').textContent}})()",
+        );
+        assert.equal(layout.name, "alex");
+        assert(
+          !layout.overflow &&
+            !layout.clipped &&
+            layout.bottom <= layout.viewport + 1,
+          JSON.stringify(layout),
+        );
+        layouts.push({ theme, zoom, ...layout });
+        await screenshot(`agy-${theme}-${zoom}`);
+        await evaluate("document.querySelector('.quota-toggle').focus()");
+        await key("Escape", "Escape", 27);
+        assert(
+          await evaluate(
+            "document.activeElement===document.querySelector('.quota-toggle') && !document.querySelector('.account-quota')",
+          ),
+        );
+      }
+    }
+    await page("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+    for (const theme of ["light", "dark"]) {
+      await evaluate(
+        `document.documentElement.dataset.theme=${JSON.stringify(theme)};quotaFixture.account.email='alex@research.example';quotaFixture.emit('account/updated',{})`,
+      );
+      await waitFor(
+        "document.querySelector('.account-button b')?.textContent==='alex@research.example'",
+      );
+      await ensureSidebar();
+      await click(".quota-toggle");
+      await screenshot(`agy-mobile-${theme}`);
+      await key("Escape", "Escape", 27);
+      await click('.sidebar-top button[title="收起侧栏"]');
+      await waitFor(
+        "document.querySelector('.sidebar').getBoundingClientRect().right<=0.5",
+      );
+      assert(
+        await evaluate(
+          "!document.querySelector('.sidebar').contains(document.activeElement)",
+        ),
+      );
+      await screenshot(`agy-mobile-${theme}-closed`);
+      await ensureSidebar();
+    }
+    await click(".quota-toggle");
+    await evaluate("quotaFixture.identityFail=true");
+    await click(".account-quota button");
+    await waitFor(
+      "document.querySelector('.account-button small').textContent.includes('待更新')",
+    );
+    assert.equal(
+      await evaluate("document.querySelector('.account-button b').textContent"),
+      "alex@research.example",
+    );
+    await screenshot("agy-refresh-timeout");
+    await evaluate("quotaFixture.identityFail=false");
+    await key("Escape", "Escape", 27);
+    for (const [status, authMode, name] of [
+      ["stale", null, "alex@research.example"],
+      ["loading", null, "正在读取账号…"],
+      ["unavailable", null, "账号暂不可读"],
+      ["unavailable", "apiKey", "API 密钥"],
+      ["authRequired", null, "登录已失效"],
+    ]) {
+      await evaluate(
+        `quotaFixture.account={type:'agy',status:${JSON.stringify(status)},authMode:${JSON.stringify(authMode)},usageSupported:${!authMode && status !== "authRequired"},...( ${JSON.stringify(status)}==='stale'?{email:'alex@research.example'}:{})};quotaFixture.emit('account/updated',{})`,
+      );
+      await waitFor(
+        `document.querySelector('.account-button b')?.textContent===${JSON.stringify(name)}`,
+      );
+      if (status === "stale")
+        assert(
+          await evaluate(
+            "document.querySelector('.account-button small').textContent.includes('待更新')",
+          ),
+        );
+      await screenshot(`agy-${authMode || status}`);
+    }
+    await writeFile(
+      join(output, "layouts.json"),
+      JSON.stringify(layouts, null, 2),
+    );
+  } else if (before) {
     await waitFor(
       "document.querySelector('.sidebar-footer progress')?.value===59",
     );

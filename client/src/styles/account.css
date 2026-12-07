@@ -223,3 +223,9 @@
 .sidebar-backdrop {
   display: none;
 }
+
+.quota-observed {
+  color: var(--muted);
+  font-size: 0.769231rem;
+  overflow-wrap: anywhere;
+}

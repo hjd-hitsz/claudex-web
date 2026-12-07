@@ -25,6 +25,7 @@ export function createBackends({
   models,
   transport,
   report,
+  refreshAccount,
   onSelectionChanged = () => {},
 }) {
   let revision = 0;
@@ -111,6 +112,7 @@ export function createBackends({
         nativeCommands: [],
         nativeAgents: [],
         account: null,
+        accountLoading: false,
         usage: null,
         usageLoading: false,
         usageError: "",
@@ -179,7 +181,6 @@ export function createBackends({
       ...(previous !== id && {
         terminalOpen: false,
         contextOpen: false,
-        agyDelegateTo: undefined,
         panel: null,
         panelFile: null,
       }),
@@ -190,6 +191,7 @@ export function createBackends({
       effort: "",
       ...(!sameAccount && {
         account: null,
+        accountLoading: false,
         usage: null,
         usageError: "",
         usageLoading: false,
@@ -276,11 +278,14 @@ export function createBackends({
         set({ providerId, model: "", effort: "", models: [] });
       const selected = () => current() && get().providerId === providerId;
       const params = { backendId: id, cwd, providerId };
-      const account = rpc("account/read", { ...params, refreshToken: false })
-        .then((result) => {
-          if (selected()) set({ account: result.account });
-        })
-        .catch(() => {});
+      const account =
+        id === "agy" && refreshAccount
+          ? refreshAccount()
+          : rpc("account/read", { ...params, refreshToken: false })
+              .then((result) => {
+                if (selected()) set({ account: result.account });
+              })
+              .catch(() => {});
       const configuration = rpc("config/read", {
         ...params,
         includeLayers: false,
@@ -388,6 +393,7 @@ export function createBackends({
       nativeAgents: [],
       ...(changed && {
         account: null,
+        accountLoading: false,
         usage: null,
         usageError: "",
         usageLoading: false,
