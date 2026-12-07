@@ -333,6 +333,7 @@ export function createClaudeAdapter({
     throw new Error(`Claude Code 暂不支持此操作：${method}`);
   }
   return {
+    backgroundTaskOccupancy: runtime.tasks.occupancy,
     conversationManager: claudeConversationAdapter({
       storage,
       runtime,

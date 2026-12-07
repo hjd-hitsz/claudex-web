@@ -1,5 +1,4 @@
 import { readFile, readdir } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
 import type { ProcessIdentity, SessionRecord } from "./execution-types.d.mts";
 
 async function identity(pid: string | number): Promise<ProcessIdentity | null> {
@@ -56,34 +55,10 @@ async function alive(expected: ProcessIdentity) {
 type OwnedProcesses = Pick<SessionRecord, "nativeProcess" | "nativeChildren">;
 
 export async function nativeProcessesAlive(session: OwnedProcesses) {
-  if (!session.nativeProcess) return null;
-  const identities = [session.nativeProcess, ...(session.nativeChildren || [])];
+  const identities = [
+    session.nativeProcess,
+    ...(session.nativeChildren || []),
+  ].filter((entry): entry is ProcessIdentity => Boolean(entry));
+  if (!identities.length) return null;
   return (await Promise.all(identities.map(alive))).some(Boolean);
-}
-// 原始 SDK 标准输入输出连接已丢失时，显式清理只停止 PID、启动时间及 boot ID 均匹配的进程。
-export async function recoverNativeProcesses(session: OwnedProcesses) {
-  const owner = session.nativeProcess;
-  if (!owner) return false;
-  const recorded = new Map(
-    (session.nativeChildren || []).map((child) => [child.pid, child]),
-  );
-  if (await alive(owner)) {
-    const current = await captureNativeProcesses(owner.pid);
-    for (const child of current.children) recorded.set(child.pid, child);
-  }
-  recorded.set(owner.pid, owner);
-  const all = [...recorded.values()];
-  for (const entry of all)
-    if (await alive(entry)) process.kill(entry.pid, "SIGTERM");
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (!(await Promise.all(all.map(alive))).some(Boolean)) return true;
-    await delay(20);
-  }
-  for (const entry of all)
-    if (await alive(entry)) process.kill(entry.pid, "SIGKILL");
-  for (let attempt = 0; attempt < 50; attempt++) {
-    if (!(await Promise.all(all.map(alive))).some(Boolean)) return true;
-    await delay(20);
-  }
-  throw new Error("无法停止上次 Claude 会话遗留的进程，请检查进程权限后重试。");
 }

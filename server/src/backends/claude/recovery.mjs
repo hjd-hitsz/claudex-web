@@ -1,27 +1,32 @@
 import { nativeProcessesAlive } from "./process-ownership.mjs";
 
+import { reconcileBackgroundTask } from "./background-task-reconciliation.mjs";
+
+function recoverTask({ nativeProcess, nativeChildren, ...task }, alive) {
+  // Older records copied session-wide process identities into every task.
+  // Only the original SDK connection can establish task-level control.
+  return ["running", "pending", "unknown"].includes(task.status)
+    ? reconcileBackgroundTask(
+        { ...task, status: "unknown", reason: "bridge_restart" },
+        alive,
+        false,
+      )
+    : task;
+}
+
 export async function recoverClaudeSessions(storage) {
   const resumable = [];
   await storage.update(async (data) => {
     const sessions = {};
     for (const [id, session] of Object.entries(data.sessions)) {
       const alive = await nativeProcessesAlive(session);
-      const stopped = alive === false;
       sessions[id] = {
         ...session,
         active: null,
         backgroundTasks: Object.fromEntries(
           Object.entries(session.backgroundTasks || {}).map(([key, task]) => [
             key,
-            ["running", "pending", "unknown"].includes(task.status)
-              ? {
-                  ...task,
-                  status: stopped ? "stopped" : "unknown",
-                  reason: "bridge_restart",
-                  nativeProcess: task.nativeProcess || session.nativeProcess,
-                  nativeChildren: task.nativeChildren || session.nativeChildren,
-                }
-              : task,
+            recoverTask(task, alive),
           ]),
         ),
         goal:

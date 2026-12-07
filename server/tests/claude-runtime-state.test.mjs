@@ -9,7 +9,7 @@ import { createClaudeRuntime } from "../src/backends/claude/runtime.mjs";
 import { createCompactions } from "../src/compaction.mjs";
 import { captureNativeProcesses } from "../src/backends/claude/process-ownership.mjs";
 
-test("未知后台任务依据真实进程身份更新结束状态并保留仍存活任务", async () => {
+test("未知后台任务保留状态，会话进程存活或退出均不证明单项任务终态", async () => {
   const dir = await mkdtemp(join(tmpdir(), "claude-orphan-query-"));
   try {
     const { owner } = await captureNativeProcesses(process.pid);
@@ -44,13 +44,13 @@ test("未知后台任务依据真实进程身份更新结束状态并保留仍�
     const result = await tasks.handlers.get("thread/backgroundTerminals/list")({
       threadId: "thread",
     });
-    assert.deepEqual(
-      result.data.map((task) => task.processId),
-      ["live"],
-    );
+    assert.deepEqual(result.data.map((task) => task.processId).sort(), [
+      "ended",
+      "live",
+    ]);
     assert.equal(
       (await storage.read()).sessions.thread.backgroundTasks.ended.status,
-      "stopped",
+      "unknown",
     );
     assert.equal(
       (await storage.read()).sessions.thread.backgroundTasks.live.status,

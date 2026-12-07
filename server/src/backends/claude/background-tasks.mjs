@@ -1,12 +1,15 @@
+import { reconcileBackgroundTasks } from "./background-task-reconciliation.mjs";
 import { isAbsolute } from "node:path";
 import { readTaskLog } from "../../../../packages/background-terminal/log.mjs";
 import { page } from "./history.mjs";
 import { createClaudeAgentActivity } from "./agent-activity.mjs";
+import { captureNativeProcesses } from "./process-ownership.mjs";
 import {
-  captureNativeProcesses,
-  nativeProcessesAlive,
-  recoverNativeProcesses,
-} from "./process-ownership.mjs";
+  mergeNativeTask,
+  nativeTaskView,
+  visibleNativeTask,
+} from "./background-task-projection.mjs";
+import { backgroundTaskActive } from "../../../../shared/background-task-state.mjs";
 
 export const shellTask = (task) =>
   task?.is_backgrounded &&
@@ -19,6 +22,13 @@ export const runningBackgroundTask = (task) =>
 
 export function createBackgroundTasks({ storage, save, emit }) {
   const owners = new Map();
+  const hasOwner = (threadId, taskId) => {
+    const process = owners.get(`${threadId}/${taskId}`);
+    return Boolean(
+      process && !process.ended && !process.retired && process.query,
+    );
+  };
+  const reconcile = () => reconcileBackgroundTasks(storage, hasOwner);
   const recordAgent = createClaudeAgentActivity(save, emit);
   async function event(threadId, message, process) {
     if (message.type !== "system") return;
@@ -43,17 +53,23 @@ export function createBackgroundTasks({ storage, save, emit }) {
       await save(threadId, (s) => {
         const tasks = { ...s.backgroundTasks };
         for (const [id, task] of Object.entries(tasks))
-          if (task.is_backgrounded && activeTask(task) && !live.has(id))
-            tasks[id] = { ...task, status: "stopped" };
+          if (
+            task.is_backgrounded &&
+            activeTask(task) &&
+            !live.has(id) &&
+            owners.get(`${threadId}/${id}`) === process
+          )
+            tasks[id] = {
+              ...task,
+              status: "unknown",
+              reason: "awaiting_native_terminal",
+            };
         for (const task of message.tasks) {
           const previous = tasks[task.task_id];
-          tasks[task.task_id] = {
-            ...previous,
-            ...task,
-            startedAt: previous?.startedAt ?? Date.now(),
+          tasks[task.task_id] = mergeNativeTask(previous, task, {
             status: "running",
             is_backgrounded: true,
-          };
+          });
         }
         return { ...s, backgroundTasks: tasks };
       });
@@ -82,17 +98,16 @@ export function createBackgroundTasks({ storage, save, emit }) {
         ...s,
         backgroundTasks: {
           ...s.backgroundTasks,
-          [id]: {
-            ...s.backgroundTasks?.[id],
-            ...message,
+          [id]: mergeNativeTask(s.backgroundTasks?.[id], message, {
+            originTurnId:
+              s.backgroundTasks?.[id]?.originTurnId || process.lastTurnId,
             ...message.patch,
             ...(subtype === "task_notification" && { notifiedAt: Date.now() }),
             ...(subtype === "task_started" && {
               status: "running",
               notifiedAt: undefined,
-              startedAt: s.backgroundTasks?.[id]?.startedAt ?? Date.now(),
             }),
-          },
+          }),
         },
       }));
     } else return;
@@ -101,61 +116,68 @@ export function createBackgroundTasks({ storage, save, emit }) {
       ...(subtype === "task_notification" && { taskId: message.task_id }),
     });
   }
-  async function records(p) {
+  async function views(p) {
+    await reconcile();
     const session = (await storage.read()).sessions[p.threadId];
     if (!session) throw new Error("对话不存在");
-    const ended = new Set();
-    for (const task of Object.values(session.backgroundTasks || {})) {
-      if (task.status !== "unknown" || !task.nativeProcess) continue;
-      if (await nativeProcessesAlive(task)) continue;
-      ended.add(task.task_id);
-      await save(p.threadId, (s) => ({
-        ...s,
-        backgroundTasks: {
-          ...s.backgroundTasks,
-          [task.task_id]: {
-            ...s.backgroundTasks[task.task_id],
-            status: "stopped",
-          },
-        },
-      }));
-    }
     const tasks = Object.values(session.backgroundTasks || {})
-      .filter(
-        (task) =>
-          !ended.has(task.task_id) && shellTask(task) && activeTask(task),
-      )
-      .map((task) => ({
-        processId: task.task_id,
-        startedAt: task.startedAt,
-        command: task.description || task.summary || "后台终端",
-        cwd: session.cwd,
-        status: task.status,
-        owner: task.parent_task_id && {
-          kind: "agent",
-          id: task.parent_task_id,
-          label:
-            session.agents?.[`agent/${p.threadId}/${task.parent_task_id}`]
-              ?.name ||
-            session.backgroundTasks[task.parent_task_id]?.description,
-        },
-      }));
+      .filter(visibleNativeTask)
+      .map((task) =>
+        nativeTaskView(
+          task,
+          session,
+          p.threadId,
+          hasOwner(p.threadId, task.task_id)
+            ? owners.get(`${p.threadId}/${task.task_id}`).query
+            : undefined,
+        ),
+      );
     return tasks;
+  }
+  async function records(p) {
+    return (await views(p))
+      .filter((t) => backgroundTaskActive(t.status))
+      .map((t) => ({ ...t, processId: t.id }));
   }
   async function stopTask(threadId, taskId) {
     const process = owners.get(`${threadId}/${taskId}`);
-    if (!process?.query) {
-      const session = (await storage.read()).sessions[threadId];
-      const previous = session.backgroundTasks[taskId];
-      if (!previous.nativeProcess)
-        throw new Error("后台终端缺少可核对的进程身份，请检查原后端进程。");
-      await recoverNativeProcesses(previous);
-    } else await process.query.stopTask(taskId);
+    if (!hasOwner(threadId, taskId) || !process.query?.stopTask) {
+      await save(threadId, (s) => ({
+        ...s,
+        backgroundTasks: {
+          ...s.backgroundTasks,
+          [taskId]: {
+            ...s.backgroundTasks[taskId],
+            ...(activeTask(s.backgroundTasks[taskId]) && {
+              status: "unknown",
+              reason: "native_task_control_unavailable",
+            }),
+          },
+        },
+      }));
+      emit("thread/backgroundTerminals/updated", { threadId });
+      if (
+        !activeTask(
+          (await storage.read()).sessions[threadId].backgroundTasks[taskId],
+        )
+      )
+        return;
+      // SDK task events expose no exclusive PID/PGID identity. Session ancestry
+      // cannot establish which processes belong to this individual task.
+      throw new Error("后台任务状态未知，缺少原生任务控制连接，无法单独停止。");
+    }
+    await process.query.stopTask(taskId);
     await save(threadId, (s) => ({
       ...s,
       backgroundTasks: {
         ...s.backgroundTasks,
-        [taskId]: { ...s.backgroundTasks[taskId], status: "stopped" },
+        [taskId]: {
+          ...s.backgroundTasks[taskId],
+          ...(activeTask(s.backgroundTasks[taskId]) && {
+            status: "stopped",
+            completedAt: Date.now(),
+          }),
+        },
       },
     }));
     emit("thread/backgroundTerminals/updated", { threadId });
@@ -171,12 +193,14 @@ export function createBackgroundTasks({ storage, save, emit }) {
     const task = (await storage.read()).sessions[threadId]?.backgroundTasks?.[
       taskId
     ];
-    if (!shellTask(task)) throw new Error("该对话中没有此后台任务");
-    const details = {
-      id: taskId,
-      title: task.description || task.summary || "后台终端",
-      status: activeTask(task) ? "running" : task.status,
-    };
+    if (!visibleNativeTask(task)) throw new Error("该对话中没有此后台任务");
+    const session = (await storage.read()).sessions[threadId];
+    const details = nativeTaskView(
+      task,
+      session,
+      threadId,
+      owners.get(`${threadId}/${taskId}`)?.query,
+    );
     const logPath = task.output_file;
     if (typeof logPath === "string" && isAbsolute(logPath)) {
       try {
@@ -223,6 +247,7 @@ export function createBackgroundTasks({ storage, save, emit }) {
     if (agent) emit("lan/agents/transcriptUpdated", { threadId: agent[0] });
   }
   return {
+    occupancy: reconcile,
     event,
     agentOutput,
     handlers: new Map([
@@ -233,15 +258,13 @@ export function createBackgroundTasks({ storage, save, emit }) {
       ["thread/backgroundTerminals/clean", clean],
       [
         "thread/backgroundTasks/list",
-        async (p) => ({
-          tasks: (await records(p)).map((task) => ({
-            id: task.processId,
-            title: task.command,
-            status: "running",
-            startedAt: task.startedAt,
-            ...(task.owner && { owner: task.owner }),
-          })),
-        }),
+        async (p) => {
+          const all = await views(p);
+          return {
+            tasks: all.filter((t) => backgroundTaskActive(t.status)),
+            completed: all.filter((t) => !backgroundTaskActive(t.status)),
+          };
+        },
       ],
       ["thread/backgroundTasks/read", readTask],
       [

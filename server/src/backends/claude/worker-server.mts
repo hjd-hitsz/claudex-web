@@ -75,19 +75,7 @@ async function currentState(): Promise<WorkerState> {
     method: "lan/state",
     params: {
       ...state.params,
-      backgroundTasks: Object.fromEntries(
-        Object.entries(sessions)
-          .map(
-            ([id, session]) =>
-              [
-                id,
-                Object.values(session.backgroundTasks || {}).filter((task) =>
-                  ["running", "pending", "unknown"].includes(task.status),
-                ),
-              ] as const,
-          )
-          .filter(([, tasks]) => tasks.length),
-      ),
+      backgroundTasks: await adapter.backgroundTaskOccupancy(),
       queuedInputs: Object.fromEntries(
         Object.entries(sessions)
           .filter(([, session]) => session.queue?.length)
