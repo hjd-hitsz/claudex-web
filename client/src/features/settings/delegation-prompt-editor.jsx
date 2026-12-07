@@ -39,7 +39,7 @@ export function DelegationPromptEditor({
     if (!active || saved) return;
     let current = true;
     setLoadingError("");
-    rpc("lan/backends/agy/role/read").then(
+    rpc("lan/delegation/role/read").then(
       (role) => {
         if (!current) return;
         setSaved(role);
@@ -64,7 +64,7 @@ export function DelegationPromptEditor({
     setSaving(true);
     setFeedback(null);
     try {
-      const role = await rpc("lan/backends/agy/role/save", { content: draft });
+      const role = await rpc("lan/delegation/role/save", { content: draft });
       setSaved(role);
       setDraft(role.content);
       setFeedback({

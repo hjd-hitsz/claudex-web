@@ -3,7 +3,6 @@ import { resourceId } from "../../../../shared/backend-identity.mjs";
 import { indexExecutorThreads } from "../../../../packages/background-terminal/delegation-records.mjs";
 
 export const delegationStatePaths = (configDirectory) => [
-  join(configDirectory, "backends", "agy", "state.json"),
   join(configDirectory, "delegation", "state.json"),
 ];
 

@@ -1,4 +1,3 @@
-import { validateDelegationSettings } from "../delegation/settings.mjs";
 import { join } from "node:path";
 import { validateNetworkProxy } from "../network-proxy.mjs";
 
@@ -6,7 +5,6 @@ export const agyStateDirectory = (configDir) =>
   join(configDir, "backends", "agy");
 
 export function validateAgyBackend(input, config) {
-  const delegation = validateDelegationSettings(input);
   if (
     input.hiddenModels !== undefined &&
     (!Array.isArray(input.hiddenModels) ||
@@ -23,17 +21,11 @@ export function validateAgyBackend(input, config) {
     stateDir,
     dataDir: stateDir,
     proxy: validateNetworkProxy(input.proxy),
-    ...delegation,
     hiddenModels: [...new Set(input.hiddenModels || [])],
   };
 }
 
-const preferences = [
-  "delegates",
-  "hiddenModels",
-  "delegationPrompts",
-  "delegationSourcePrompts",
-];
+const preferences = ["hiddenModels"];
 
 export const isAgyPreference = (p) =>
   p.id === "agy" &&

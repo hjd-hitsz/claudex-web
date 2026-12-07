@@ -784,9 +784,7 @@ try {
     },
     protocol: claudeProtocol,
   });
-  await rpc("lan/backends/save", {
-    id: "agy",
-    type: "agy",
+  await rpc("lan/delegation/settings/save", {
     delegates,
     delegationPrompts: prompts,
     delegationSourcePrompts: { codex: prompts[0].id, claude: prompts[1].id },
@@ -796,8 +794,7 @@ try {
     "claude",
   );
   assert.deepEqual(
-    (await configuration.read()).backends.find(({ id }) => id === "agy")
-      .delegationPrompts,
+    (await configuration.readDelegationSettings()).delegationPrompts,
     prompts,
   );
 
@@ -1301,8 +1298,10 @@ try {
     const { items } = await rpc("lan/delegation/tasks", { threadId });
     assert.equal(items[0].agentStatus, "completed");
   }
-  const saved = (await rpc("lan/backends/list")).backends.find(
-    ({ id }) => id === "agy",
+  const saved = await configuration.readDelegationSettings();
+  assert.deepEqual(
+    manager.state().params.delegationSettings.delegationPrompts,
+    prompts,
   );
   assert.deepEqual(saved.delegationPrompts, prompts);
   assert.equal(saved.delegationSourcePrompts.claude, prompts[1].id);

@@ -168,3 +168,20 @@
 .modal-settings .backend-card[data-backend="agy"] > .backend-model-settings {
   max-inline-size: none;
 }
+
+@media (max-width: 480px) {
+  .modal-settings .backend-settings-selector {
+    display: none;
+  }
+  .modal-settings .backend-settings-compact-selector {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 2.5rem;
+    padding: 0.375rem 0.625rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--settings-card);
+    color: var(--fg);
+    font: inherit;
+  }
+}

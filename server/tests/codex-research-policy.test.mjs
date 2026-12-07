@@ -97,25 +97,21 @@ test("网页只能按 ID 恢复研究线程及查看历史", () => {
   );
 });
 
-test("研究归属来自两个持久账本，包含已完成的旧委派", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "claudex-research-index-"));
+test("研究归属使用公共委派账本并隔离运行时，AGY 旧映射不再参与", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "research-index-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const paths = delegationStatePaths(directory);
+  assert.equal(paths.length, 1);
   const belongs = createResearchThreadLookup({ paths, runtimeId: "runtime" });
+  await mkdir(dirname(paths[0]), { recursive: true });
   const record = (threadId, scope = "research", runtimeId = "runtime") => ({
     target: "codex",
     scope,
     status: "completed",
     executor: { threadId, runtimeId },
   });
-  assert.equal(await belongs("old"), false);
-  for (const path of paths) await mkdir(dirname(path), { recursive: true });
   await writeFile(
     paths[0],
-    JSON.stringify({ tasks: { previous: record("old") } }),
-  );
-  await writeFile(
-    paths[1],
     JSON.stringify({
       tasks: {
         current: record("current"),
@@ -124,17 +120,15 @@ test("研究归属来自两个持久账本，包含已完成的旧委派", async
       },
     }),
   );
-  assert.equal(await belongs("old"), true);
   assert.equal(await belongs("current"), true);
   assert.equal(await belongs("implementation"), false);
   assert.equal(await belongs("foreign"), false);
-  const replacement = paths[1] + ".tmp";
+  const replacement = paths[0] + ".tmp";
   await writeFile(
     replacement,
     JSON.stringify({ tasks: { new: record("new") } }),
   );
-  await rename(replacement, paths[1]);
+  await rename(replacement, paths[0]);
   assert.equal(await belongs("new"), true);
   assert.equal(await belongs("current"), false);
-  assert.equal(await belongs("old"), true);
 });

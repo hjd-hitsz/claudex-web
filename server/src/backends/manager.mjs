@@ -21,10 +21,7 @@ import { readProjectlessDirectories } from "../thread-projects.mjs";
 import { createWorkspace } from "../workspace/service.mjs";
 import { isBackendPreference } from "../../../shared/backend-preferences.mjs";
 import { hasBackendWork } from "../../../shared/backend-activity.mjs";
-import {
-  resourceTarget,
-  resourceId,
-} from "../../../shared/backend-identity.mjs";
+import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import {
   createBackendConfiguration,
   validateBackend,
@@ -34,8 +31,8 @@ import { isSubagentSettings } from "../../../shared/subagent-settings.mjs";
 import { validateSubagentSettings } from "./subagent-settings.mjs";
 import { adapterFactories } from "./manager-adapters.mjs";
 import { mapState, nativeParams } from "./identity-mapping.mjs";
-import { agyStateDirectory, isAgyPreference } from "./agy/configuration.mjs";
-import { readAgyRole, saveAgyRole } from "./agy/role-settings.mjs";
+import { isAgyPreference } from "./agy/configuration.mjs";
+import { delegationRoleRequest } from "./delegation/role-request.mjs";
 import {
   createBackendProjection,
   publicBackendState,
@@ -65,6 +62,7 @@ export function createBackendManager({
         if (initialized) emitState();
       },
     });
+  let delegationSettings = {};
   let initialized = false,
     closed = false;
   let changing = Promise.resolve();
@@ -130,6 +128,7 @@ export function createBackendManager({
         bridgeReady: initialized,
         protocolVersion: 2,
         backends: publicBackends(),
+        delegationSettings,
         defaultBackendId:
           [...instances.values()].find((i) => i.backend.enabled)?.backend.id ||
           "codex",
@@ -153,10 +152,8 @@ export function createBackendManager({
           ...states.flatMap((s) => s.questions),
           ...delegation.snapshot().questions,
         ],
-        delegationTasks: {
-          ...instances.get("agy")?.adapter?.state().params.delegationTasks,
-          ...delegation.snapshot().pending,
-        },
+        delegationTasks: delegation.snapshot().pending,
+        backgroundTasks: merge("backgroundTasks"),
         activeTurns: merge("activeTurns"),
         queuedInputs: merge("queuedInputs"),
         executionStatuses: merge("executionStatuses"),
@@ -211,7 +208,7 @@ export function createBackendManager({
                   )));
               if (enabled)
                 return resolveNativeSecretaryRole(
-                  instances.get("agy").backend,
+                  await configuration.readDelegationSettings(),
                   backend.id,
                 );
             },
@@ -242,6 +239,7 @@ export function createBackendManager({
   async function connect() {
     await Promise.all([folders.read(), background.bindExistingTasks()]);
     const data = await configuration.read();
+    delegationSettings = await configuration.readDelegationSettings();
     await Promise.all(data.backends.map(install));
     await delegation.start();
     initialized = true;
@@ -336,12 +334,15 @@ export function createBackendManager({
       throw new Error("未知后端");
     if (["lan/backends/list", "lan/backends/versions"].includes(method))
       return reply({ backends: publicBackends() });
-    if (method === "lan/backends/agy/role/read")
-      return reply(await readAgyRole(agyStateDirectory(config.configDir)));
-    if (method === "lan/backends/agy/role/save")
+    if (method?.startsWith("lan/delegation/role/"))
       return reply(
-        await saveAgyRole(agyStateDirectory(config.configDir), params.content),
+        await delegationRoleRequest(method, config.configDir, params.content),
       );
+    if (method === "lan/delegation/settings/save") {
+      delegationSettings = await configuration.saveDelegationSettings(params);
+      emitState();
+      return reply({ delegationSettings });
+    }
     if (method === "lan/backends/install") {
       if (params.id === "agy")
         throw new Error("Antigravity CLI 由系统环境提供");
@@ -475,6 +476,7 @@ export function createBackendManager({
         params: {
           ready: initialized,
           activeTurns: params.activeTurns,
+          backgroundTasks: params.backgroundTasks,
           compactions: params.compactions,
           delegationTasks: params.delegationTasks,
           installingBackends: [...installationJobs.keys()],

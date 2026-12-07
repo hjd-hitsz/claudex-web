@@ -13,6 +13,7 @@ import {
 } from "../../store.js";
 import {
   canUseNativeDelegation,
+  delegationUnavailableReason,
   nativeDelegationTarget,
 } from "../../domain/delegation.js";
 import { IconButton } from "../../ui/primitives.jsx";
@@ -21,7 +22,11 @@ export const secretaryHistoryScope =
   "续接可见对话。原生压缩摘要、目标、后台运行、撤销检查点、用量和原始附件保留在原对话。";
 
 export async function setComposerDelegation(patch) {
-  const { current, delegationMode, model } = get();
+  const { current, delegationMode, model, backendId } = get();
+  if (backendId === "agy") {
+    set(patch);
+    return;
+  }
   const threadId = current?.id;
   const upgrading = current?.secretaryContinuationRequired === true;
   if (threadId && (upgrading || delegationMode !== patch.delegationMode)) {
@@ -70,19 +75,17 @@ export function DelegationToggle() {
     (state) => state.busy || Boolean(state.active[state.current?.id]),
   );
   const available = useStoreSelector(canUseNativeDelegation);
+  const reason = useStoreSelector(delegationUnavailableReason);
   if (!target) return null;
   const title =
-    target.enabled && target.ready === false
-      ? `${target.name} 尚未连接`
-      : available
-        ? `委派模式已${active ? "开启" : "关闭"} · ${target.name}`
-        : "启用 " + target.name + " 的接收委派后可用";
+    reason || `委派模式已${active ? "开启" : "关闭"} · ${target.name}`;
   return (
     <IconButton
       icon={Forward}
       type="button"
       title={title}
       aria-label="委派模式"
+      aria-description={reason || undefined}
       aria-pressed={active}
       active={active}
       disabled={busy || (!available && !active)}

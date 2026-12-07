@@ -56,6 +56,9 @@ function navigationFixture(t, onRpc) {
     current: { id: "original", delegationMode: true },
     draft: "原对话输入",
     nativeDelegation: true,
+    delegationSettings: {
+      delegates: { codex: { enabled: true }, claude: { enabled: true } },
+    },
     backends: [
       { id: "codex", enabled: true, ready: true },
       { id: "claude", enabled: true, ready: true },
@@ -169,16 +172,28 @@ test("新建与 Codex、Claude 切换继承委派，首轮创建时迁移共享�
   assert.equal(get().delegationMode, false);
 });
 
-test("Antigravity 新建不显示原生委派开关，保留本轮执行端选择", async (t) => {
+test("Antigravity 新建使用原生代理并移除委派提交参数", async (t) => {
   const { get, set, requests, newChat, ensureThread } = navigationFixture(t);
   newChat(undefined, { backendId: "agy" });
   set({ backendId: "agy" });
   assert.equal(get().delegationMode, false);
-  set({ agyDelegateTo: "claude" });
   newChat();
-  assert.equal(get().agyDelegateTo, "claude");
   await ensureThread(true);
   assert.equal(Object.hasOwn(requests[0], "delegationMode"), false);
+  assert.equal(Object.hasOwn(requests[0], "delegateTo"), false);
+});
+
+test("缺少委派配置时保留草稿，配置就绪后按原选择创建", async (t) => {
+  const { get, set, requests, newChat, ensureThread } = navigationFixture(t);
+  newChat();
+  const settings = get().delegationSettings;
+  set({ delegationSettings: undefined, delegationSettingsStatus: "syncing" });
+  await assert.rejects(ensureThread(), /委派配置尚未取得.*重新连接/);
+  assert.equal(requests.length, 0);
+  assert.equal(get().draft, "共享输入");
+  set({ delegationSettings: settings, delegationSettingsStatus: "ready" });
+  await ensureThread();
+  assert.equal(requests[0].delegationMode, true);
 });
 
 test("接收端不可用或特性禁用时，已有对话保留服务端记录，新建采用关闭状态", (t) => {
@@ -320,4 +335,14 @@ test("跨后端读取附件，首轮失败保留已上传路径，重试只清�
   assert.equal(uploads, 1);
   assert.equal(get().draft, "");
   assert.deepEqual(get().attachments, [added]);
+});
+
+test("旧快照沿用有效配置时可直接创建委派对话且保留提交草稿", async (t) => {
+  const { get, set, requests, newChat, ensureThread } = navigationFixture(t);
+  newChat();
+  set({ delegationSettingsStatus: "syncing" });
+  assert.equal(get().draft, "共享输入");
+  await ensureThread();
+  assert.equal(requests[0].delegationMode, true);
+  assert.equal(get().current.delegationMode, true);
 });

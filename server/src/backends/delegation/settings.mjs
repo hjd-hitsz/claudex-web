@@ -8,7 +8,7 @@ import {
 const workflow = readPromptSections("delegation/workflow.md");
 
 export const delegationBackends = ["codex", "claude"];
-const sourceBackends = [...delegationBackends, "agy"];
+const sourceBackends = delegationBackends;
 
 const idPattern = /^[\w-]{1,80}$/;
 const routeValue = (value) =>
@@ -89,7 +89,10 @@ export function validateDelegationSettings(input) {
 export async function resolveSourcePrompt(settings, source) {
   const promptId = settings.delegationSourcePrompts?.[source];
   const preset = settings.delegationPrompts?.find(({ id }) => id === promptId);
-  return preset?.content ?? (await readAgyRole(settings.stateDir)).content;
+  return (
+    preset?.content ??
+    (await readAgyRole(settings.stateDir ?? settings.roleDirectory)).content
+  );
 }
 
 export async function resolveNativeSecretaryRole(settings, source) {

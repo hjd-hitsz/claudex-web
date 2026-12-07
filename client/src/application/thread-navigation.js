@@ -5,7 +5,10 @@ import {
 } from "../infrastructure/backend-storage.js";
 import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import { backendEnabled } from "../domain/backend-visibility.js";
-import { canUseNativeDelegation } from "../domain/delegation.js";
+import {
+  canUseNativeDelegation,
+  delegationUnavailableReason,
+} from "../domain/delegation.js";
 import { compatibleEffort } from "../domain/model-preferences.js";
 import { resolveServiceTier } from "../domain/service-tier.js";
 import {
@@ -120,7 +123,6 @@ export function createThreadNavigation({
       sidebar: false,
       ...(get().current?.id !== id && {
         contextOpen: false,
-        agyDelegateTo: undefined,
         panelFile: null,
       }),
     });
@@ -408,6 +410,8 @@ export function createThreadNavigation({
   });
   async function ensureThread(delegationMode = get().delegationMode) {
     if (get().current) return get().current;
+    if (delegationMode && !get().delegationSettings)
+      throw new Error(delegationUnavailableReason(get()));
     const epoch = opening;
     const { projectless, model, serviceTier, providerId } = get();
     let cwd = get().cwd;

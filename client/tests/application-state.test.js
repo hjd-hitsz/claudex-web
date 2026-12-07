@@ -187,3 +187,19 @@ test("首次创建目标对话继承输入模式，切换及刷新恢复各自�
   restored.set({ current: { id: "goal-a" } });
   assert.equal(restored.get().goalMode, true);
 });
+
+test("原生同步占位与同轮次活动快照保留已确认的完成点，新轮次清除旧点", (t) => {
+  const previous = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => null, setItem() {} };
+  t.after(() => {
+    globalThis.localStorage = previous;
+  });
+  const state = createAppState();
+  state.set({ unreadCompletions: { "backend:agy:demo": "done" } });
+  state.set({ active: { "backend:agy:demo": "native-sync:native" } });
+  assert.equal(state.get().unreadCompletions["backend:agy:demo"], "done");
+  state.set({ active: { "backend:agy:demo": "done" } });
+  assert.equal(state.get().unreadCompletions["backend:agy:demo"], "done");
+  state.set({ active: { "backend:agy:demo": "next" } });
+  assert.equal(state.get().unreadCompletions["backend:agy:demo"], undefined);
+});

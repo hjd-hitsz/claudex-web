@@ -70,6 +70,7 @@ export function createAppState() {
     attachments: [],
     skills: [],
     account: null,
+    accountLoading: false,
     usage: null,
     usageLoading: false,
     usageError: "",
@@ -171,8 +172,12 @@ export function createAppState() {
       (patch.delegationMode ?? state.delegationMode) &&
       (patch.backendId ||
         patch.backends ||
+        patch.delegationSettings ||
+        patch.delegationSettingsStatus !== undefined ||
         patch.nativeDelegation !== undefined) &&
       !(Object.hasOwn(patch, "current") ? patch.current : state.current) &&
+      (patch.delegationSettingsStatus ?? state.delegationSettingsStatus) !==
+        "syncing" &&
       !canUseNativeDelegation({ ...state, ...patch })
     )
       patch = { ...patch, delegationMode: false };
@@ -206,7 +211,12 @@ export function createAppState() {
       const unreadCompletions = {
         ...(patch.unreadCompletions ?? state.unreadCompletions),
       };
-      for (const id of Object.keys(patch.active)) delete unreadCompletions[id];
+      for (const [id, turnId] of Object.entries(patch.active))
+        if (
+          !turnId.startsWith("native-sync:") &&
+          turnId !== unreadCompletions[id]
+        )
+          delete unreadCompletions[id];
       patch = { ...patch, unreadCompletions };
     }
     if (patch.contextOpen === false)

@@ -1,3 +1,4 @@
+import { createBackendConfiguration } from "../configuration.mjs";
 import { join } from "node:path";
 import {
   resourceId,
@@ -24,6 +25,7 @@ export function createNativeDelegation({
   backendEntry,
   modes,
 }) {
+  const configuration = createBackendConfiguration(config);
   const storage = createExchangeRuntimeStorage(
     nativeDelegationStatePath(config.configDir),
     {
@@ -123,7 +125,7 @@ export function createNativeDelegation({
       );
       const step = previous?.steps.at(-1);
       const pending = previous?.request;
-      const settings = backendEntry("agy").backend;
+      const settings = await configuration.readDelegationSettings();
       const targetEnabled =
         backendEntry(target)?.backend.enabled &&
         settings.delegates[target]?.enabled;

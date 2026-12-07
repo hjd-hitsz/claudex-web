@@ -3,7 +3,7 @@ import {
   DelegationPromptEditor,
   DelegationPromptSelect,
 } from "./delegation-prompt-editor.jsx";
-import { saveBackend, useStoreSelector } from "../../store.js";
+import { rpc, set, useStoreSelector } from "../../store.js";
 import {
   isModelChoiceHidden,
   modelChoiceLabel,
@@ -17,12 +17,13 @@ const executors = [
   ["claude", "Claude Code"],
 ];
 
-const sources = [...executors, ["agy", "Antigravity"]];
+const sources = executors;
 
 export function DelegationSettings({ active }) {
   const backends = useStoreSelector((state) => state.backends);
   const models = useStoreSelector((state) => state.modelChoices || []);
-  const agy = backends.find(({ id }) => id === "agy");
+  const agy = useStoreSelector((state) => state.delegationSettings);
+  const syncing = useStoreSelector((state) => !state.delegationSettings);
   const stored = JSON.stringify({
     delegates: agy?.delegates || {},
     delegationPrompts: agy?.delegationPrompts || [],
@@ -95,11 +96,12 @@ export function DelegationSettings({ active }) {
   }
   async function save(event) {
     event.preventDefault();
-    if (!modified || invalid || saving) return;
+    if (!modified || invalid || saving || syncing) return;
     setSaving(true);
     setFeedback(null);
     try {
-      await saveBackend({ id: "agy", type: "agy", ...draft });
+      const result = await rpc("lan/delegation/settings/save", draft);
+      set({ delegationSettings: result.delegationSettings });
       setFeedback({ message: "委派设置已保存" });
     } catch (error) {
       setFeedback({ error: true, message: error.message });
@@ -113,7 +115,8 @@ export function DelegationSettings({ active }) {
       aria-labelledby="settings-delegation-title"
       onSubmit={save}
     >
-      <fieldset className="delegation-fields" disabled={saving}>
+      {syncing && <p role="status">委派配置正在同步</p>}
+      <fieldset className="delegation-fields" disabled={saving || syncing}>
         <section
           className="delegation-section"
           aria-labelledby="delegation-targets-title"
@@ -189,7 +192,7 @@ export function DelegationSettings({ active }) {
         <button
           type="submit"
           className="primary"
-          disabled={saving || !modified || invalid}
+          disabled={saving || syncing || !modified || invalid}
         >
           {saving ? "正在保存…" : "保存委派设置"}
         </button>

@@ -36,6 +36,10 @@ export function createConnection({
     projectModelsSupported = false,
     compactionTracking = false;
   function onNotification(m) {
+    if (m.method === "lan/updates/state") {
+      set({ deployment: m.params });
+      return;
+    }
     if (
       (m.method.startsWith("account/") ||
         m.method === "lan/projectModels/updated") &&
@@ -117,6 +121,14 @@ export function createConnection({
           [m.params.projectlessRoot].filter(Boolean),
         connected: ready,
         nativeDelegation: m.params.nativeDelegation === true,
+        ...(m.params.delegationSettings && {
+          delegationSettings: m.params.delegationSettings,
+        }),
+        delegationSettingsStatus:
+          m.params.delegationSettings || get().delegationSettings
+            ? "ready"
+            : m.params.delegationSettingsStatus || "unavailable",
+        deployment: m.params.deployment || null,
         ...(m.params.backends && {
           backends: m.params.backends,
           backendId: m.params.backends.some(

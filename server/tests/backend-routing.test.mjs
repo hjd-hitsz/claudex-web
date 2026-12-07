@@ -132,9 +132,9 @@ test("相同原生会话 ID 按实例路由，单实例故障保留另一实例�
     ["codex", "claude", "agy"],
   );
   assert.equal(fixedBackends[2].enabled, false);
-  const rolePath = join(directory, "backends", "agy", "secretary.md");
-  const readRole = () => call("lan/backends/agy/role/read", {});
-  const saveRole = (content) => call("lan/backends/agy/role/save", { content });
+  const rolePath = join(directory, "delegation", "secretary.md");
+  const readRole = () => call("lan/delegation/role/read", {});
+  const saveRole = (content) => call("lan/delegation/role/save", { content });
   const defaults = await readRole();
   assert.equal(defaults.customized, false);
   assert.equal(defaults.content, defaultSecretaryRole);

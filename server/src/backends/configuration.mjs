@@ -1,3 +1,8 @@
+import {
+  normalizeDelegationConfiguration,
+  migrateDelegationRole,
+} from "./delegation/configuration-migration.mjs";
+import { validateDelegationSettings } from "./delegation/settings.mjs";
 import { resolve, join } from "node:path";
 import { createStorage } from "./storage.mjs";
 import { validateNetworkProxy } from "./network-proxy.mjs";
@@ -127,9 +132,19 @@ export function createBackendConfiguration(config) {
       ],
       providers: [],
     },
-    { migrate: migrateProviderProtocols },
+    {
+      migrate: (data) =>
+        normalizeDelegationConfiguration(migrateProviderProtocols(data)),
+    },
   );
+  let roleMigration;
   async function readStored() {
+    await (roleMigration ||= migrateDelegationRole(config.configDir).catch(
+      (error) => {
+        roleMigration = undefined;
+        throw error;
+      },
+    ));
     return migrateProviderVisibility(await storage.read());
   }
   function update(change) {
@@ -186,11 +201,16 @@ export function createBackendConfiguration(config) {
     read,
     save,
     async readDelegationSettings() {
-      const { backends } = await storage.read();
-      return validateAgyBackend(
-        backends.find(({ id }) => id === "agy") || {},
-        config,
-      );
+      return {
+        ...validateDelegationSettings((await readStored()).delegation || {}),
+        stateDir: join(config.configDir, "delegation"),
+      };
+    },
+    async saveDelegationSettings(input) {
+      const delegation = validateDelegationSettings(input);
+      await readStored();
+      await storage.update((data) => ({ ...data, delegation }));
+      return delegation;
     },
     async readSubagentSettings(id) {
       return subagentSettings(
