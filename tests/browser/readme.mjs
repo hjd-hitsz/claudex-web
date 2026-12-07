@@ -104,6 +104,12 @@ function fixture(data) {
               params: {
                 ready: true,
                 nativeDelegation: true,
+                delegationSettings: {
+                  delegates: {
+                    codex: { enabled: true },
+                    claude: { enabled: true },
+                  },
+                },
                 defaultBackendId: "codex",
                 backends: [
                   {
@@ -125,10 +131,6 @@ function fixture(data) {
                     type: "agy",
                     name: "Antigravity",
                     enabled: false,
-                    delegates: {
-                      codex: { enabled: true },
-                      claude: { enabled: true },
-                    },
                   },
                 ],
                 defaultCwd: thread.cwd,

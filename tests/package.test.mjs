@@ -1,3 +1,4 @@
+import { stopExchangeFixture } from "./helpers/exchange-fixture.mjs";
 import { authenticationFixture, httpsFetch } from "./helpers/auth.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -146,7 +147,20 @@ test(
   { timeout: 60000 },
   async (t) => {
     const dir = await mkdtemp(join(tmpdir(), "claudex-web-package-"));
-    t.after(() => rm(dir, { recursive: true, force: true }));
+    let child, upstream, configDir;
+    t.after(async () => {
+      if (child?.exitCode === null && child.signalCode === null) {
+        const exit = once(child, "exit");
+        child.kill();
+        await exit;
+      }
+      if (configDir) await stopExchangeFixture(configDir);
+      if (upstream) {
+        for (const client of upstream.clients) client.terminate();
+        await new Promise((resolve) => upstream.close(resolve));
+      }
+      await rm(dir, { recursive: true, force: true });
+    });
     const [pack] = JSON.parse(
       execFileSync(
         "npm",
@@ -211,6 +225,11 @@ test(
       "server/src/backends/claude/runtime.mjs",
       "server/src/backends/claude/native-control.mjs",
       "server/src/backends/claude/worker-server.mjs",
+      "server/src/backends/claude/worker-options.mjs",
+      "server/src/updates/coordinator.mjs",
+      "server/src/updates/target.mjs",
+      "server/src/updates/worker-handoff.mjs",
+      "scripts/publish-deployment-target.mjs",
       "server/src/bridge/product-methods.mjs",
       "server/src/bridge/conversation-policy.mjs",
       "shared/backend-activity.mjs",
@@ -251,7 +270,7 @@ test(
       { encoding: "utf8" },
     );
     const cli = join(prefix, "bin/claudex-web");
-    const configDir = join(dir, "user config");
+    configDir = join(dir, "user config");
     const env = {
       ...process.env,
       CLAUDEX_WEB_CONFIG_DIR: configDir,
@@ -287,17 +306,28 @@ test(
     assert.throws(() => run("invalid"), /未知命令/);
     run("config", "init");
 
-    const upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+    upstream = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     await once(upstream, "listening");
-    t.after(async () => {
-      for (const client of upstream.clients) client.terminate();
-      await new Promise((resolve) => upstream.close(resolve));
-    });
     upstream.on("connection", (socket) =>
       socket.on("message", (bytes) => {
         const message = JSON.parse(bytes);
-        if (message.method === "initialize")
-          socket.send(JSON.stringify({ id: message.id, result: {} }));
+        if (message.id !== undefined) {
+          const result =
+            message.method === "model/list"
+              ? { data: [{ id: "package-fixture", model: "package-fixture" }] }
+              : message.method === "account/read"
+                ? {
+                    account: {
+                      type: "chatgpt",
+                      email: "package@fixture.invalid",
+                    },
+                  }
+                : {};
+          const reply = () =>
+            socket.send(JSON.stringify({ id: message.id, result }));
+          if (message.method === "initialize") setTimeout(reply, 100);
+          else reply();
+        }
       }),
     );
     const config = `HOST=127.0.0.1\nPORT=0\nCODEX_APP_SERVER_URL=ws://127.0.0.1:${upstream.address().port}\n`;
@@ -310,16 +340,10 @@ test(
     assert.match(run("--help"), /auth setup/);
     assert.match(run("auth", "setup"), /[▄▀█]/);
     const fetch = httpsFetch(auth.tls.cert);
-    const child = spawn(cli, [], {
+    child = spawn(cli, [], {
       cwd: dir,
       env,
       stdio: ["ignore", "pipe", "pipe"],
-    });
-    t.after(async () => {
-      if (child.exitCode !== null) return;
-      const exit = once(child, "exit");
-      child.kill();
-      await exit;
     });
     const url = await new Promise((resolve, reject) => {
       child.once("error", reject);
@@ -336,11 +360,22 @@ test(
       const response = await fetch(url + "/healthz");
       if (response.status === 200) {
         initialized = await response.json();
-        break;
+        if (initialized.deployment.phase === "synced") break;
       }
       await delay(20);
     }
-    assert.deepEqual(initialized, { ready: true, version });
+    const diagnostic = await readFile(
+      join(configDir, "updates/status.json"),
+      "utf8",
+    ).then(JSON.parse, () => null);
+    const { deployment, ...connectionHealth } = initialized;
+    assert.deepEqual(connectionHealth, { ready: true, version });
+    assert.equal(
+      deployment.phase,
+      "synced",
+      "安装包须通过模型目录与账号的实际协议读取验收：" +
+        JSON.stringify(diagnostic),
+    );
     const legacySession = await httpsFetch(
       auth.tls.cert,
       auth.cookie,
