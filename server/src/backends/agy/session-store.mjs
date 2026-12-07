@@ -1,3 +1,4 @@
+import { createGoalActivityIndex } from "./goal-activity.mjs";
 import { join } from "node:path";
 import { createStorage } from "../storage.mjs";
 import { createExchangeRuntimeStorage } from "../../exchange/runtime-storage.mjs";
@@ -22,19 +23,75 @@ export function createAgyStore(directory, exchange) {
             ...exchange,
             runtimeId: exchange.runtimeId ?? runtimeIdentity(exchange.backend),
             format: "agy_json",
+            skipUnchanged: true,
           })
       : createStorage
   )(agySessionStatePath(directory), {
     sessions: {},
     tasks: {},
     receipts: {},
+    goalUsageEntries: {},
     notices: {},
   });
+  const goals = createGoalActivityIndex();
+  async function update(change, ...args) {
+    const touched = new Set();
+    let replaced = false;
+    const data = await storage
+      .update(
+        async (current) => {
+          if (!current) {
+            replaced = true;
+            return change(current);
+          }
+          if (!goals.get()) goals.seed(current);
+          const sessions = current.sessions;
+          current.sessions = new Proxy(sessions, {
+            get(target, id) {
+              touched.add(id);
+              return target[id];
+            },
+            set(target, id, value) {
+              touched.add(id);
+              target[id] = value;
+              return true;
+            },
+            deleteProperty(target, id) {
+              touched.add(id);
+              return delete target[id];
+            },
+          });
+          let next;
+          try {
+            next = await change(current);
+          } finally {
+            current.sessions = sessions;
+          }
+          replaced = next !== current;
+          return next;
+        },
+        ...args,
+      )
+      .catch((error) => {
+        goals.invalidate();
+        throw error;
+      });
+    if (replaced) goals.seed(data);
+    else goals.update(data, touched);
+    return data;
+  }
   return {
     ...storage,
+    update,
+    replace: (data) => update(() => data, false),
+    goalMetrics: goals.metrics,
+    async goalSessions() {
+      if (!goals.get()) goals.seed(await this.read());
+      return goals.get();
+    },
     async change(change) {
       let result;
-      await storage.update((data) => {
+      await update((data) => {
         result = change(data);
         return data;
       });
@@ -69,6 +126,8 @@ export function agyThread(session, active) {
     model,
     reasoningEffort: effort,
     tokenUsage: session.tokenUsage,
+    nativeTasks: Object.values(session.nativeTasks || {}),
+    nativeExecution: session.nativeExecution,
     parentThreadId: session.source?.threadId,
     threadSource: session.threadSource,
     originator: "claudex_web",

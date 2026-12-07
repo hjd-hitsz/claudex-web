@@ -1,23 +1,32 @@
+import { resourceTarget } from "../../../shared/backend-identity.mjs";
 import { isCompacting } from "../domain/compaction.js";
 import {
   codeLineContext,
   sameDraftText,
 } from "../domain/code-line-reference.js";
 
-// 原生目标是事实来源；请求版本防止读取覆盖实时通知或后续操作。
+// 后端持有目标事实；请求代次与持久修订防止迟到读取覆盖新投影。
 export function createGoals({ get, set, rpc, navigation, onEvent }) {
   const revisions = new Map();
   const pending = new Map();
-  function apply(id, goal) {
+  const goalVersions = new Map();
+  function apply(id, goal, version = goal?.revision) {
+    if (Number.isSafeInteger(version)) {
+      if (version < (goalVersions.get(id) ?? 0)) return;
+      goalVersions.set(id, version);
+    }
     set({
       goals: { ...get().goals, [id]: goal },
+      ...(Number.isSafeInteger(version) && {
+        goalRevisions: { ...get().goalRevisions, [id]: version },
+      }),
       goalErrors: { ...get().goalErrors, [id]: "" },
     });
   }
   onEvent(({ method, params: p = {} }) => {
     if (method === "thread/goal/updated" || method === "thread/goal/cleared") {
       revisions.set(p.threadId, (revisions.get(p.threadId) || 0) + 1);
-      apply(p.threadId, p.goal ?? null);
+      apply(p.threadId, p.goal ?? null, p.revision);
     }
   });
   async function refreshGoal(id = get().current?.id) {
@@ -25,9 +34,11 @@ export function createGoals({ get, set, rpc, navigation, onEvent }) {
     const revision = (revisions.get(id) || 0) + 1;
     revisions.set(id, revision);
     try {
-      const { goal } = await rpc("thread/goal/get", { threadId: id });
+      const { goal, revision: goalRevision } = await rpc("thread/goal/get", {
+        threadId: id,
+      });
       if (revisions.get(id) === revision) {
-        apply(id, goal);
+        apply(id, goal, goalRevision);
         set({ goalErrors: { ...get().goalErrors, [id]: "" } });
       }
     } catch (error) {
@@ -56,10 +67,23 @@ export function createGoals({ get, set, rpc, navigation, onEvent }) {
         {
           threadId: id,
           origin: "user",
+          ...(resourceTarget(id).backendId === "agy" && {
+            expectedRevision:
+              s.goalRevisions?.[id] ?? s.goals[id]?.revision ?? 0,
+            expectedGoalId: s.goals[id]?.id ?? null,
+            mutationId: crypto.randomUUID(),
+          }),
           ...params,
         },
       );
-      if (revisions.get(id) === revision) apply(id, result.goal ?? null);
+      if (result.conflict) {
+        apply(id, result.goal ?? null, result.revision);
+        throw Object.assign(new Error(result.error.message), {
+          code: result.error.code,
+        });
+      }
+      if (revisions.get(id) === revision)
+        apply(id, result.goal ?? null, result.revision);
       set({ goalErrors: { ...get().goalErrors, [id]: "" } });
       return true;
     } finally {
@@ -116,6 +140,9 @@ export function createGoals({ get, set, rpc, navigation, onEvent }) {
       const saved = await updateGoal(thread.id, {
         objective,
         status: "active",
+        ...(resourceTarget(thread.id).backendId === "agy" && {
+          replace: Boolean(s.goals[thread.id]),
+        }),
       });
       if (saved && get().current?.id === thread.id) {
         set({ goalMode: false });

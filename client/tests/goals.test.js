@@ -107,3 +107,79 @@ test("读取失败保留已取得目标并显示实际错误", async () => {
   assert.equal(f.get().goals.a.objective, "旧目标");
   assert.equal(f.get().goalErrors.a, "连接失败");
 });
+
+test("AGY 保存携带 CAS，冲突读取当前目标并保留正文草稿", async () => {
+  let request;
+  const f = fixture(async (_method, params) => {
+    request = params;
+    return {
+      conflict: true,
+      revision: 3,
+      goal: { id: "goal", revision: 3, objective: "另一页面" },
+      error: { message: "目标已在另一页面更新" },
+    };
+  });
+  f.set({
+    current: { id: "backend:agy:web" },
+    goals: {
+      "backend:agy:web": { id: "goal", revision: 2, objective: "原目标" },
+    },
+  });
+  await assert.rejects(
+    f.controller.updateGoal("backend:agy:web", { objective: "我的草稿" }),
+    /另一页面/,
+  );
+  assert.equal(request.expectedRevision, 2);
+  assert.equal(request.expectedGoalId, "goal");
+  assert.ok(request.mutationId);
+  assert.equal(f.get().goals["backend:agy:web"].revision, 3);
+  assert.equal(f.get().draft, "完成测试");
+});
+
+test("clear tombstone 阻止迟到旧通知，替换目标明确标记 replace", async () => {
+  let request;
+  const f = fixture(async (_method, params) => {
+    request = params;
+    return { goal: { id: "new", revision: 5 }, revision: 5 };
+  });
+  const id = "backend:agy:web";
+  f.set({ current: { id }, goals: { [id]: { id: "old", revision: 2 } } });
+  f.notify({
+    method: "thread/goal/cleared",
+    params: { threadId: id, goal: null, revision: 3 },
+  });
+  f.notify({
+    method: "thread/goal/updated",
+    params: {
+      threadId: id,
+      goal: { id: "old", revision: 2, status: "complete" },
+      revision: 2,
+    },
+  });
+  assert.equal(f.get().goals[id], null);
+  f.notify({
+    method: "thread/goal/updated",
+    params: { threadId: id, goal: { id: "another", revision: 4 }, revision: 4 },
+  });
+  globalThis.localStorage = { removeItem() {} };
+  await f.controller.submitGoal(true);
+  assert.equal(request.replace, true);
+  assert.equal(request.expectedRevision, 4);
+});
+
+test("清除后的空目标保存携带 tombstone 修订", async () => {
+  let request;
+  const f = fixture(async (_method, params) => {
+    request = params;
+    return { goal: { id: "fresh", revision: 8 }, revision: 8 };
+  });
+  const id = "backend:agy:empty";
+  f.set({ current: { id } });
+  f.notify({
+    method: "thread/goal/cleared",
+    params: { threadId: id, goal: null, revision: 7 },
+  });
+  await f.controller.updateGoal(id, { objective: "新目标" });
+  assert.equal(request.expectedRevision, 7);
+  assert.equal(request.expectedGoalId, null);
+});

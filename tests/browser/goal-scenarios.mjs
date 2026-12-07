@@ -52,7 +52,7 @@ export async function runGoalScenarios({
     `document.querySelector('.goal-summary')?.textContent.includes('目标遇到阻塞')`,
   );
   await screenshot("goal-blocked");
-  await click('button[title="恢复目标"]');
+  await click('button[title="重试目标"]');
   await waitFor(
     `document.querySelector('.goal-summary')?.textContent.includes('正在追踪目标')`,
   );

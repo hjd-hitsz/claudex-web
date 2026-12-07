@@ -1,3 +1,5 @@
+import { GoalUsage } from "../composer/goal-usage.jsx";
+import { resourceTarget } from "../../../../shared/backend-identity.mjs";
 import { saved, persist } from "../../infrastructure/storage.js";
 import React, { useEffect, useRef, useState } from "react";
 import * as store from "../../store.js";
@@ -15,6 +17,9 @@ export function GoalEditor() {
     [budget, setBudget] = useState(
       () => saved("cx-goal-edit-" + id, null)?.budget ?? null,
     );
+  const [base, setBase] = useState(
+    () => saved("cx-goal-edit-" + id, null)?.base ?? null,
+  );
   const [error, setError] = useState("");
   const saving = useRef(false);
   const inputRef = useRef();
@@ -23,8 +28,15 @@ export function GoalEditor() {
     store.refreshGoal(id);
   }, [id]);
   useEffect(() => {
-    persist("cx-goal-edit-" + id, { draft, budget });
-  }, [id, draft, budget]);
+    persist("cx-goal-edit-" + id, { draft, budget, base });
+  }, [id, draft, budget, base]);
+  function retainRevision() {
+    if (base === null)
+      setBase({
+        expectedRevision: s.goalRevisions?.[id] ?? goal?.revision ?? 0,
+        expectedGoalId: goal?.id ?? null,
+      });
+  }
   const text = draft ?? goal?.objective ?? "";
   const budgetText = budget ?? goal?.tokenBudget ?? "";
   latest.current = { text, budgetText };
@@ -61,6 +73,7 @@ export function GoalEditor() {
           objective: text.trim(),
           status: "active",
           tokenBudget,
+          ...(resourceTarget(id).backendId === "agy" ? base : {}),
         })
       ) {
         if (
@@ -69,10 +82,13 @@ export function GoalEditor() {
         ) {
           edit(null);
           setBudget(null);
+          setBase(null);
         }
       }
     } catch (e) {
       setError(e.message);
+      // A failed CAS keeps text and budget; the next save acknowledges the current revision.
+      if (e.code === "goalRevisionConflict") setBase(null);
     } finally {
       saving.current = false;
     }
@@ -95,6 +111,7 @@ export function GoalEditor() {
           onClick={() => {
             edit(null);
             setBudget(null);
+            setBase(null);
           }}
         >
           <Undo2 size={15} />
@@ -121,7 +138,10 @@ export function GoalEditor() {
           theme={s.theme}
           rows={8}
           value={text}
-          onValueChange={edit}
+          onValueChange={(value) => {
+            retainRevision();
+            edit(value);
+          }}
           placeholder="描述目标和可衡量的完成条件…"
           onKeyDown={(e) => {
             if (e.key === "Enter" && e.ctrlKey) {
@@ -135,7 +155,7 @@ export function GoalEditor() {
         <details className="goal-editor-budget">
           <summary>
             <ChevronRight size={13} />
-            <span>Token 预算</span>
+            <span>Token 总预算</span>
             <span className="goal-budget-value">
               {budgetText === "" ? "不限" : Number(budgetText).toLocaleString()}
             </span>
@@ -149,17 +169,33 @@ export function GoalEditor() {
               step="1"
               value={budgetText}
               disabled={disabled}
-              onChange={(e) => setBudget(e.target.value)}
+              onChange={(e) => {
+                retainRevision();
+                setBudget(e.target.value);
+              }}
             />
           </label>
         </details>
         {goal && (
           <small>
-            已用 {(goal.tokensUsed ?? 0).toLocaleString()} tokens ·{" "}
-            {Math.round(goal.timeUsedSeconds ?? 0)} 秒
+            <GoalUsage goal={goal} /> · {Math.round(goal.timeUsedSeconds ?? 0)}{" "}
+            秒
           </small>
         )}
+        {goal?.accountingModel === "uncached-input-plus-output-v1" && (
+          <small>预算按非缓存输入与输出累计；调整总预算保留已用量。</small>
+        )}
       </footer>
+
+      {goal?.error?.code === "nativeGoalCleanupRequired" && (
+        <button
+          className="goal-cleanup"
+          disabled
+          title="原生目标清理控制轮将在后续版本提供"
+        >
+          结束原生目标（待提供）
+        </button>
+      )}
       {goal?.error && (
         <p role="alert" className="inline-error">
           {goal.error.message}

@@ -159,6 +159,23 @@ export function fixture() {
         () =>
           this.emit("lan/state", {
             ready: true,
+            backends: [
+              {
+                id: "codex",
+                type: "codex",
+                name: "Codex",
+                enabled: true,
+                ready: true,
+                capabilities: {
+                  goal: true,
+                  compact: true,
+                  backgroundTerminals: true,
+                  fileUndo: true,
+                  skills: true,
+                },
+              },
+            ],
+            defaultBackendId: "codex",
             defaultCwd: thread.cwd,
             activeTurns:
               compaction?.status === "running"

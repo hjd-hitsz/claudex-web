@@ -72,6 +72,7 @@ export function createExchangeRuntimeStorage(path, initial, options) {
         const { ledger, key } = await open();
         const current = ledger.readDocument(key);
         current.value = runtimeView(ledger, current.value);
+        const before = options.skipUnchanged && JSON.stringify(current.value);
         const taskVersions = new Map(
           Object.values(current.value.tasks ?? {}).map((task) => [
             task.id,
@@ -85,6 +86,8 @@ export function createExchangeRuntimeStorage(path, initial, options) {
           ]),
         );
         const next = await change(readCurrent ? current.value : undefined);
+        if (options.skipUnchanged && before === JSON.stringify(next))
+          return next;
         const changedTasks = new Set(
           Object.values(next.tasks ?? {})
             .filter(
