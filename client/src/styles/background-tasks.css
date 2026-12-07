@@ -250,3 +250,7 @@
 .context-background-tasks > .context-section-heading > strong {
   grid-area: 1 / 1;
 }
+
+.context-background-tasks > .inline-error {
+  margin: 0.384615rem 0.461538rem 0.230769rem;
+}

@@ -2,11 +2,33 @@ import { delegationThreadId } from "./delegation-history.mjs";
 import { executorLabel } from "./executors.mjs";
 
 const list = "thread/backgroundTasks/list";
+const listConcurrency = 6;
 export const delegationBackgroundMethods = new Set([
   list,
   "thread/backgroundTasks/read",
   "thread/backgroundTasks/cancel",
 ]);
+
+async function mapSettled(items, limit, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const index = next++;
+        try {
+          results[index] = {
+            status: "fulfilled",
+            value: await fn(items[index]),
+          };
+        } catch (reason) {
+          results[index] = { status: "rejected", reason };
+        }
+      }
+    }),
+  );
+  return results;
+}
 
 export function createDelegationBackgroundTasks({
   store,
@@ -40,8 +62,10 @@ export function createDelegationBackgroundTasks({
       const delegates = Object.values(state.tasks).filter(
         (task) => task.parentId === parentId && task.executor && belongs(task),
       );
-      const snapshots = await Promise.allSettled(
-        delegates.map(async (task) => {
+      const snapshots = await mapSettled(
+        delegates,
+        listConcurrency,
+        async (task) => {
           const threadId = resourceThreadId(task, delegationThreadId(task.id));
           const label =
             task.steps[0]?.taskSummary || executorLabel(task.target);
@@ -72,7 +96,7 @@ export function createDelegationBackgroundTasks({
               ]),
             ),
           };
-        }),
+        },
       );
       const tasks = snapshots.flatMap((snapshot) =>
         snapshot.status === "fulfilled" ? snapshot.value.tasks : [],

@@ -15,23 +15,36 @@ export function backgroundTaskScope(
   activity: ReturnType<typeof createCodexBackgroundActivity>,
 ) {
   const readOnly = { trackThread: false };
-  const ancestry = (root: string) => {
-    const threads = new Map<string, Promise<Thread | null>>();
+  const inflight = new Map<string, Promise<Thread | null>>();
+  const snapshots = new WeakMap<object, Map<string, Promise<Thread | null>>>();
+
+  function readThread(threadId: string) {
+    let pending = inflight.get(threadId);
+    if (!pending) {
+      pending = call("thread/read", { threadId, includeTurns: false }, readOnly)
+        .then((result) => (result as { thread: Thread }).thread)
+        .catch((error) => {
+          // A terminal can disappear with its thread between the two snapshots.
+          if (error instanceof CodexRpcError && error.code === -32600)
+            return null;
+          throw error;
+        })
+        .finally(() => {
+          if (inflight.get(threadId) === pending) inflight.delete(threadId);
+        });
+      inflight.set(threadId, pending);
+    }
+    return pending;
+  }
+
+  const ancestry = (
+    root: string,
+    threads = new Map<string, Promise<Thread | null>>(),
+  ) => {
     function read(threadId: string) {
       let pending = threads.get(threadId);
       if (!pending) {
-        pending = call(
-          "thread/read",
-          { threadId, includeTurns: false },
-          readOnly,
-        )
-          .then((result) => (result as { thread: Thread }).thread)
-          .catch((error) => {
-            // A terminal can disappear with its thread between the two snapshots.
-            if (error instanceof CodexRpcError && error.code === -32600)
-              return null;
-            throw error;
-          });
+        pending = readThread(threadId);
         threads.set(threadId, pending);
       }
       return pending;
@@ -52,8 +65,14 @@ export function backgroundTaskScope(
 
   return {
     async descendants(threadId: string) {
-      const { running, complete } = await activity();
-      const find = ancestry(threadId);
+      const snapshot = await activity();
+      const { running, complete } = snapshot;
+      let threadsCache = snapshots.get(snapshot);
+      if (!threadsCache) {
+        threadsCache = new Map();
+        snapshots.set(snapshot, threadsCache);
+      }
+      const find = ancestry(threadId, threadsCache);
       const threads = await Promise.allSettled(
         [...running].filter((id) => id !== threadId).map(find),
       );
