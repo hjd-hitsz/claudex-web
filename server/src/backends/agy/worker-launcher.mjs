@@ -1,3 +1,7 @@
+import { acquireLease } from "../../updates/lease.mjs";
+import { connectIpc } from "../../ipc.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import { executionEnvironment } from "../../updates/environment.mjs";
 import { execFile, spawn } from "node:child_process";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,15 +14,9 @@ export const workerEntry = fileURLToPath(
   new URL("./worker-server.mjs", import.meta.url),
 );
 
-export async function launchAgyWorker(backend, config, version, location) {
+async function spawnWorker(backend, config, version, location) {
   const options = join(backend.stateDir, "worker-options.json");
-  const runtimeEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) =>
-      /^(PATH|HOME|(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR)|GEMINI_.*|GOOGLE_.*|ANTHROPIC_.*|CLAUDE_CODE_.*|XDG_.*|DBUS_SESSION_BUS_ADDRESS)$/.test(
-        key,
-      ),
-    ),
-  );
+  const runtimeEnv = executionEnvironment();
   await writePrivateFile(
     options,
     JSON.stringify({ backend, config, version, runtimeEnv }),
@@ -60,5 +58,45 @@ export async function launchAgyWorker(backend, config, version, location) {
     child.unref();
   } finally {
     await log.close();
+  }
+}
+
+export async function launchAgyWorker(backend, config, version, location) {
+  const release = await acquireLease(location.socket + ":launch");
+  if (!release) return;
+  try {
+    const open = () =>
+      connectIpc(location.socket).catch((error) => {
+        if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
+        return null;
+      });
+    let peer = await open();
+    if (peer) {
+      peer.close();
+      return;
+    }
+    let failure;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      try {
+        await spawnWorker(backend, config, version, location);
+        failure = null;
+        break;
+      } catch (error) {
+        failure = error;
+        await delay(100);
+      }
+    }
+    if (failure) throw failure;
+    for (let attempt = 0; attempt < 200; attempt++) {
+      peer = await open();
+      if (peer) {
+        peer.close();
+        return;
+      }
+      await delay(50);
+    }
+    throw new Error("agy 执行服务启动超时，请查看 worker.log");
+  } finally {
+    await release();
   }
 }

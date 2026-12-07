@@ -39,6 +39,7 @@ packages/translation-engine/bin/tokenizer-linux-*
 /server/src/backends/claude/process-ownership.mjs
 /server/src/backends/claude/model-options.mjs
 /server/src/backends/claude/worker-client.mjs
+/server/src/backends/claude/worker-options.mjs
 /server/src/backends/claude/worker-server.mjs
 /server/src/backends/claude/worker-location.mjs
 /server/src/compaction.mjs

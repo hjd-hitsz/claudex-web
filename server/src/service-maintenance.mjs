@@ -1,3 +1,4 @@
+import { executionEnvironment } from "./updates/environment.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
@@ -23,7 +24,8 @@ const packageName = "@hjd-hitsz/claudex-web";
 export function createServiceMaintenance({
   config,
   version,
-  isBusy = () => false,
+  prepare = async () => {},
+  deploymentTargets = false,
   run = execute,
   launch = spawnDetached,
   fetchVersion = async () => {
@@ -140,7 +142,6 @@ export function createServiceMaintenance({
       const current = await status();
       if (["updating", "restarting"].includes(current.task?.state))
         return current;
-      if (isBusy()) throw new Error("任务仍在运行，请结束后重试。");
       if (action === "update") {
         await check();
         if (error) throw new Error(error);
@@ -170,6 +171,8 @@ export function createServiceMaintenance({
       };
       const job = {
         action,
+        ...(deploymentTargets && { config }),
+        runtimeEnv: executionEnvironment(),
         root: resolve(root),
         prefix,
         packageName,
@@ -215,16 +218,9 @@ export function createServiceMaintenance({
         mode: 0o600,
       });
       await rename(statusFile + ".tmp", statusFile);
-      if (isBusy()) {
-        await writeFile(
-          statusFile,
-          JSON.stringify({ ...task, state: "cancelled" }),
-          { mode: 0o600 },
-        );
-        throw new Error("任务仍在运行，请结束后重试。");
-      }
       switching = true;
       try {
+        await prepare();
         if (current.managed)
           await run("systemd-run", [
             "--user",

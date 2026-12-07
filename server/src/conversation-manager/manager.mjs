@@ -356,6 +356,7 @@ export function createConversationManager({
         throw error;
       }
     },
+    prepareHandoff: () => gateway.drain(),
     async close() {
       if (closed) return;
       closed = true;

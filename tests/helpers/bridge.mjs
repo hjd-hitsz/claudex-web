@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stopExchangeFixture } from "./exchange-fixture.mjs";
 import { authenticationFixture } from "./auth.mjs";
 
 import assert from "node:assert/strict";
@@ -69,7 +70,6 @@ export async function bridge(t, handle = () => undefined) {
   });
   const directory = await mkdtemp(join(tmpdir(), "claudex-web-subscriptions-"));
   const auth = await authenticationFixture(directory);
-  t.after(() => rm(directory, { recursive: true, force: true }));
   const child = spawn(
     process.execPath,
     [fileURLToPath(new URL("../../server/src/server.mjs", import.meta.url))],
@@ -89,20 +89,33 @@ export async function bridge(t, handle = () => undefined) {
   child.stderr.on("data", (bytes) => (stderr += bytes));
   t.after(async () => {
     for (const socket of sockets) socket.terminate();
-    const exit = once(child, "exit");
-    child.kill();
-    await exit;
+    if (child.exitCode === null && child.signalCode === null) {
+      const exit = once(child, "exit");
+      child.kill();
+      await exit;
+    }
+    await stopExchangeFixture(directory);
     for (const socket of backend.clients) socket.terminate();
     await new Promise((resolve) => backend.close(resolve));
+    await rm(directory, { recursive: true, force: true });
   });
   const url = await new Promise((resolve, reject) => {
+    let started = false;
     child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (!started)
+        reject(new Error(`桥接启动退出 (${signal || code})：${stderr}`));
+    });
     child.stdout.on("data", (bytes) => {
       const match = bytes.toString().match(/https:\/\/127\.0\.0\.1:\d+/);
-      if (match) resolve(match[0].replace("https:", "wss:") + "/rpc");
+      if (match) {
+        started = true;
+        resolve(match[0].replace("https:", "wss:") + "/rpc");
+      }
     });
   });
   return {
+    directory,
     requests,
     respond,
     logs: () => stderr,

@@ -1,4 +1,4 @@
-import { hasBackendWork } from "../../shared/backend-activity.mjs";
+import { createRequestDrain } from "./updates/request-drain.mjs";
 import { createServiceMaintenance } from "./service-maintenance.mjs";
 import { createTranslationService } from "./translation-service.mjs";
 import https from "node:https";
@@ -24,7 +24,10 @@ export function createWebApplication({
   runP2pTunnel,
   persistentExchanges = false,
 }) {
-  let requestsInFlight = 0;
+  const requests = createRequestDrain("网页");
+  const receipts = new WeakMap();
+  let preparing = false;
+  let prepareExpiry;
   let closing = false;
   const conversations = persistentExchanges
     ? {
@@ -45,11 +48,9 @@ export function createWebApplication({
       });
   const maintenance = createServiceMaintenance({
     config,
+    deploymentTargets: persistentExchanges,
     version,
-    isBusy: () =>
-      !bridge.maintenanceState().params.ready ||
-      requestsInFlight > 0 ||
-      hasBackendWork(bridge.state().params),
+    prepare: prepareUpdate,
   });
   const translation = createTranslationService(config);
   const clients = new WebSocketServer({ noServer: true });
@@ -66,12 +67,23 @@ export function createWebApplication({
         ))
     );
   }
-  function sendText(client, text) {
-    if (client.authLinkId) client.send(text);
-    else sendRpcText(client, text);
+  function sendText(client, text, sent) {
+    if (client.authLinkId) {
+      client.send(text);
+      sent?.();
+    } else sendRpcText(client, text, sent);
   }
   function send(client, message) {
-    if (canSend(client)) sendText(client, JSON.stringify(message));
+    const finish =
+      !message.method && message.id !== undefined
+        ? receipts.get(client)?.get(message.id)
+        : undefined;
+    const sent = () => {
+      finish?.();
+      receipts.get(client)?.delete(message.id);
+    };
+    if (canSend(client)) sendText(client, JSON.stringify(message), sent);
+    else sent();
   }
   function broadcast(message) {
     conversations.onNotification(message);
@@ -106,7 +118,7 @@ export function createWebApplication({
   const { state, maintenanceState, releaseUnusedThreads } = bridge;
   const handleBusiness = createBusinessHttpHandler({
     translation,
-    maintenance,
+    maintenance: { ...maintenance, prepare: prepareUpdate },
   });
   const p2p = createP2pService({
     configDirectory: config.configDir,
@@ -142,6 +154,7 @@ export function createWebApplication({
       authentication,
       version,
       isReady: () => bridge.ready,
+      deploymentStatus: () => bridge.deploymentStatus?.(),
     }),
   );
   server.on("upgrade", (request, socket, head) => {
@@ -188,6 +201,8 @@ export function createWebApplication({
 
   function connectClient(client) {
     client.on("close", () => {
+      for (const finish of receipts.get(client)?.values() || []) finish();
+      receipts.delete(client);
       bridge.releaseClient(client);
       releaseUnusedThreads();
     });
@@ -213,7 +228,7 @@ export function createWebApplication({
       }
       if (!message || typeof message !== "object" || Array.isArray(message))
         return;
-      if (maintenance.switching) {
+      if (maintenance.switching || preparing) {
         send(client, {
           id: message.id,
           error: {
@@ -223,17 +238,16 @@ export function createWebApplication({
         });
         return;
       }
-      requestsInFlight++;
-      receive(client, message)
-        .finally(() => {
-          requestsInFlight--;
-        })
-        .catch((error) =>
-          send(client, {
-            id: message.id,
-            error: { code: -32000, message: error.message },
-          }),
-        );
+      if (message.method && message.id !== undefined) {
+        if (!receipts.has(client)) receipts.set(client, new Map());
+        receipts.get(client).set(message.id, requests.enter());
+      }
+      receive(client, message).catch((error) =>
+        send(client, {
+          id: message.id,
+          error: { code: -32000, message: error.message },
+        }),
+      );
     });
   }
   async function receive(client, message) {
@@ -264,6 +278,22 @@ export function createWebApplication({
   }, 30000);
   heartbeat.unref();
 
+  async function prepareUpdate() {
+    preparing = true;
+    try {
+      await requests.wait();
+      clearTimeout(prepareExpiry);
+      prepareExpiry = setTimeout(() => {
+        preparing = false;
+      }, 30000);
+      prepareExpiry.unref();
+      return { protected: true, inFlight: requests.size };
+    } catch (error) {
+      preparing = false;
+      throw error;
+    }
+  }
+
   server.requestTimeout = 20000;
   server.headersTimeout = 10000;
   return {
@@ -283,7 +313,9 @@ export function createWebApplication({
       await bridge.connect();
     },
     async close() {
+      await prepareUpdate();
       closing = true;
+      clearTimeout(prepareExpiry);
       clearInterval(heartbeat);
       maintenance.close();
       await p2p.close();

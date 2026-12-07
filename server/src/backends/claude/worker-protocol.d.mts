@@ -40,6 +40,7 @@ export type WorkerState = {
   method: "lan/state";
   params: NonNullable<Parameters<typeof hasBackendWork>[0]> & {
     ready: boolean;
+    connectionStatus?: "connecting" | "failed";
     error?: string | null;
     pendingUpdate?: boolean;
     terminals?: object;

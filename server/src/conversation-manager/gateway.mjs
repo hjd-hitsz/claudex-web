@@ -1,3 +1,4 @@
+import { createRequestDrain } from "../updates/request-drain.mjs";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { chmod, lstat, realpath, unlink } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -54,6 +55,7 @@ export function createConversationGateway(configDir, getKey, invoke) {
   let socketPath;
   let draining = false;
   const requests = new Set();
+  const handoff = createRequestDrain("会话工具");
   const lease = createLease((socket) => socket.destroy());
   const tokenFor = (runtimeId, secret = getKey()) =>
     createHmac("sha256", secret).update(runtimeId).digest("base64url");
@@ -61,6 +63,7 @@ export function createConversationGateway(configDir, getKey, invoke) {
   const server = createServer(async (request, response) => {
     if (draining) return json(response, 503, { error: "会话管理器正在停止" });
     const finished = Promise.withResolvers();
+    finished.promise.then(handoff.enter());
     requests.add(finished.promise);
     response.once("finish", () => {
       requests.delete(finished.promise);
@@ -135,7 +138,12 @@ export function createConversationGateway(configDir, getKey, invoke) {
     },
     async drain() {
       draining = true;
-      await Promise.allSettled(requests);
+      try {
+        await handoff.wait();
+      } catch (error) {
+        draining = false;
+        throw error;
+      }
     },
     async close() {
       draining = true;

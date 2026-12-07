@@ -6,6 +6,7 @@ export function createHttpHandler({
   authentication,
   version,
   isReady,
+  deploymentStatus,
   handleBusiness,
   handleP2p,
 }) {
@@ -53,6 +54,13 @@ export function createHttpHandler({
     }
     if (await authentication.handle(request, response, path)) return;
     const p2p = /^\/api\/p2p(?:\/|$)/.test(path);
+    if (
+      path === "/api/maintenance/prepare" &&
+      authentication.maintenance(request)
+    ) {
+      await handleBusiness(request, response, path);
+      return;
+    }
     if (p2p && authentication.maintenance(request)) {
       await handleP2p(request, response, path);
       return;
@@ -76,7 +84,19 @@ export function createHttpHandler({
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
       });
-      response.end(JSON.stringify({ ready, version }));
+      const deployment = deploymentStatus?.();
+      response.end(
+        JSON.stringify({
+          ready,
+          version,
+          ...(deployment && {
+            deployment: {
+              generation: deployment.generation,
+              phase: deployment.phase,
+            },
+          }),
+        }),
+      );
       return;
     }
 

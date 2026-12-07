@@ -82,12 +82,52 @@ const restart = async () => {
       timeout: 90000,
     });
 };
+const publishInstalled = async () => {
+  const script = join(job.root, "scripts/publish-deployment-target.mjs");
+  if (
+    job.config &&
+    (await readFile(script).then(
+      () => true,
+      () => false,
+    ))
+  )
+    await execute(process.execPath, [script, "--job", process.argv[2]], {
+      env: environment,
+      timeout: 90000,
+    });
+};
 const waitHealthy = async (target) => {
   for (let attempt = 0; attempt < 60; attempt++) {
     if (job.process && !(await processAlive(replacement)))
       throw new Error("网页进程启动后退出，请查看维护日志。");
     const status = await health();
-    if (status?.version?.version === target) return;
+    if (status?.deployment?.phase === "failed") {
+      // Public health only exposes the generation and phase; local diagnostics
+      // retain component failures without publishing private runtime details.
+      const recorded = job.config?.configDir
+        ? await readFile(
+            join(job.config.configDir, "updates/status.json"),
+            "utf8",
+          )
+            .then(JSON.parse)
+            .catch(() => null)
+        : null;
+      const components =
+        recorded?.generation === status.deployment.generation
+          ? recorded?.components
+          : null;
+      const reasons = Object.entries(components || {})
+        .filter(([, component]) => component.phase === "failed")
+        .map(
+          ([id, component]) => `${id}：${component.error || "业务读取失败"}`,
+        );
+      throw new Error(
+        `执行服务业务验收失败${reasons.length ? "：" + reasons.join("；") : ""}；请修复组件诊断中的原因，在设置中重试执行服务更新，再重试重启服务。`,
+      );
+    }
+    if (status?.version?.version === target && status.ready !== false) {
+      if (!status.deployment || status.deployment.phase === "synced") return;
+    }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   throw new Error("服务启动检查超时，请查看维护日志。");
@@ -138,6 +178,7 @@ try {
       throw error;
     }
   }
+  await publishInstalled();
   await save("restarting");
   await restart();
   await waitHealthy(job.task.target);
@@ -150,6 +191,7 @@ try {
       if (job.process) await stopProcess(replacement);
       await rm(job.root, { recursive: true, force: true });
       await rename(backup, job.root);
+      await publishInstalled();
       await restart();
       await waitHealthy(previousVersion);
     } else if (stopped && job.process && !(await processAlive(replacement))) {

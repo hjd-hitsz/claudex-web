@@ -5,7 +5,15 @@ export function createMaintenanceHandler(service) {
       let result;
       if (path === "/api/maintenance" && request.method === "GET")
         result = await service.status();
-      else if (request.method === "POST" && path === "/api/maintenance/check") {
+      else if (
+        request.method === "POST" &&
+        path === "/api/maintenance/prepare"
+      ) {
+        result = await service.prepare();
+      } else if (
+        request.method === "POST" &&
+        path === "/api/maintenance/check"
+      ) {
         await service.check();
         result = await service.status();
       } else if (

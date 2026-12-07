@@ -1,3 +1,4 @@
+import { executionEnvironment } from "../updates/environment.mjs";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { open, mkdir } from "node:fs/promises";
@@ -12,13 +13,7 @@ export async function launchExchangeService(config, version, location) {
   const directory = join(config.configDir, "exchange-service");
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const options = join(directory, "options.json");
-  const runtimeEnv = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) =>
-      /^(PATH|HOME|(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|NODE_EXTRA_CA_CERTS|SSL_CERT_(?:FILE|DIR)|OPENAI_.*|ANTHROPIC_.*|CLAUDE_CODE_.*|CODEX_.*|CLAUDEX_.*|GEMINI_.*|GOOGLE_.*|XDG_.*|DBUS_SESSION_BUS_ADDRESS)$/.test(
-        key,
-      ),
-    ),
-  );
+  const runtimeEnv = executionEnvironment();
   await writePrivateFile(
     options,
     JSON.stringify({ config, version, runtimeEnv }),

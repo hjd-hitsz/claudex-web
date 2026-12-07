@@ -1,3 +1,4 @@
+import { WorkerUpdate } from "./worker-update.jsx";
 import { cliUpdateAvailable } from "../../domain/cli-installation.js";
 import React, { useEffect, useRef, useState } from "react";
 import { useStore, saveBackend, rpc } from "../../store.js";
@@ -65,6 +66,10 @@ export function BackendSettings({ visible = true }) {
       className="backend-settings"
       aria-labelledby="settings-backends-title"
     >
+      <WorkerUpdate
+        label="会话服务"
+        update={s.deployment?.components?.exchange}
+      />
       {s.backends.length > 1 && (
         <>
           <select
@@ -100,6 +105,7 @@ export function BackendSettings({ visible = true }) {
       )}
       {s.backends.map((backend) => {
         const cli = backend.installation || {};
+        const update = s.deployment?.components?.[backend.id] || backend.update;
         const working = busy || cli.installing;
         const updateAvailable = cliUpdateAvailable(
           cli.currentVersion,
@@ -115,7 +121,11 @@ export function BackendSettings({ visible = true }) {
               ? "已停用"
               : backend.ready
                 ? "已连接"
-                : "连接失败";
+                : update?.phase === "protected"
+                  ? "执行已保护"
+                  : update?.phase === "updating"
+                    ? "更新中"
+                    : "连接失败";
         return (
           <section
             className="backend-card"
@@ -194,6 +204,7 @@ export function BackendSettings({ visible = true }) {
                 />
               </div>
             </div>
+            {backend.enabled && <WorkerUpdate update={update} />}
             {notice?.id === backend.id &&
               notice.message === cli.installError && (
                 <p className="inline-error" role="alert">

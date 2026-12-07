@@ -1,3 +1,7 @@
+import { verifyBackendBusiness } from "./business-verification.mjs";
+import { applyExecutionEnvironment } from "../updates/environment.mjs";
+import { readTarget, executionConfiguration } from "../updates/target.mjs";
+import { digest } from "../updates/identity.mjs";
 import { createServer } from "node:net";
 import { chmod, readFile, unlink } from "node:fs/promises";
 import { createBackendManager } from "../backends/manager.mjs";
@@ -10,18 +14,26 @@ import { join } from "node:path";
 import { runtimeRevision } from "../runtime-revision.mjs";
 import { fileURLToPath } from "node:url";
 import { serviceConfigurationDigest } from "./service-configuration.mjs";
-import { hasBackendWork } from "../../../shared/backend-activity.mjs";
+import { createRequestDrain } from "../updates/request-drain.mjs";
 
 const { config, version, runtimeEnv } = JSON.parse(
   await readFile(process.argv[2], "utf8"),
 );
-Object.assign(process.env, runtimeEnv);
+applyExecutionEnvironment(runtimeEnv);
 config.exchangeLedgerPath = join(
   config.configDir,
   "conversation-manager",
   "exchange.sqlite",
 );
 const revision = await runtimeRevision(fileURLToPath(import.meta.url));
+const target = await readTarget(config);
+const deployment =
+  target &&
+  !target.withdrawn &&
+  target.payload.revision.hash === revision.hash &&
+  target.payload.configuration === digest(executionConfiguration(config))
+    ? { generation: target.generation, integrity: target.integrity }
+    : null;
 const configurationDigest = serviceConfigurationDigest(config);
 process.umask(0o077);
 const location = exchangeServiceLocation(config.configDir);
@@ -93,14 +105,23 @@ const ready = new Promise((resolve, reject) => {
   initialized = { resolve, reject };
 });
 let closing = false;
-const requests = new Set();
+const requests = new Map();
+const drain = createRequestDrain("Exchange");
+let preparing = false;
 const listener = createServer((socket) => {
   sockets.add(socket);
   const clients = new Map();
   socket.on("error", () => {});
   socket.on("close", () => {
     sockets.delete(socket);
-    for (const client of clients.values()) bridge.releaseClient(client);
+    for (const [id, client] of clients) {
+      bridge.releaseClient(client);
+      for (const [key, finish] of requests)
+        if (JSON.parse(key)[0] === id) {
+          finish();
+          requests.delete(key);
+        }
+    }
     clients.clear();
   });
   async function dispatch(method, params) {
@@ -110,15 +131,48 @@ const listener = createServer((socket) => {
       return {
         state: bridge.state(),
         maintenance: bridge.maintenanceState(),
+        deployment,
+        ipcVersion: 1,
+        handoffProtocol: 1,
+        requestsInFlight: drain.size,
         pid: process.pid,
         revision,
         configurationDigest,
       };
-    if (method === "shutdown") {
-      if (requests.size || hasBackendWork(bridge.state().params))
-        throw new Error("Exchange 服务仍有原生工作，等待空闲后更新");
-      setImmediate(shutdown);
-      return {};
+    if (method === "verify") {
+      return verifyBackendBusiness(
+        bridge.state().params.backends,
+        (id) => bridge.state().params.backends.find((b) => b.id === id),
+        (backendId, method, params) =>
+          new Promise((resolve, reject) => {
+            const client = {
+              deliver: (packet) =>
+                packet.error
+                  ? reject(new Error(packet.error.message))
+                  : resolve(packet.result),
+            };
+            Promise.resolve(
+              bridge.receive(client, {
+                id: 1,
+                method,
+                params: { ...params, backendId },
+              }),
+            ).catch(reject);
+          }),
+      );
+    }
+    if (method === "handoff" || method === "shutdown") {
+      preparing = true;
+      try {
+        await drain.wait();
+        await conversations.prepareHandoff();
+      } catch (error) {
+        preparing = false;
+        throw error;
+      }
+      closing = true;
+      setImmediate(() => shutdown(true));
+      return { replaced: true, protectedNativeWork: true };
     }
     if (method === "activity") return conversations.listActivity();
     if (method === "release") {
@@ -134,14 +188,18 @@ const listener = createServer((socket) => {
       bridge.releaseUnusedThreads();
       return {};
     }
+    if (preparing) throw new Error("Exchange 正在交接，尚未受理此请求");
     if (method !== "receive") throw new Error("Unknown Exchange IPC operation");
     let client = clients.get(params.clientId);
     if (!client) {
       client = {
         readyState: 1,
         deliver: (message) => {
-          if (!message.method)
-            requests.delete(JSON.stringify([params.clientId, message.id]));
+          if (!message.method) {
+            const key = JSON.stringify([params.clientId, message.id]);
+            requests.get(key)?.();
+            requests.delete(key);
+          }
           sendIpc(socket, {
             event: {
               method: "exchange/client",
@@ -154,13 +212,14 @@ const listener = createServer((socket) => {
     }
     const { message } = params;
     const requestKey = JSON.stringify([params.clientId, message.id]);
-    if (message.method) requests.add(requestKey);
+    if (message.method) requests.set(requestKey, drain.enter());
     const invoke = () => bridge.receive(client, message);
     try {
       if (message.method === "lan/files/undo")
         await conversations.trackRevert(message.params?.threadId, invoke);
       else await invoke();
     } catch (error) {
+      requests.get(requestKey)?.();
       requests.delete(requestKey);
       throw error;
     }
@@ -186,12 +245,12 @@ try {
   initialized.reject(error);
   throw error;
 }
-async function shutdown() {
-  if (closing) return;
+async function shutdown(prepared = false) {
+  if (closing && !prepared) return;
   closing = true;
   await conversations.close();
   await bridge.close();
-  for (const socket of sockets) socket.destroy();
+  for (const socket of sockets) socket.end();
   await new Promise((resolve) => listener.close(resolve));
   await new Promise((resolve) => lease.close(resolve));
 }

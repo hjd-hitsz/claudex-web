@@ -35,6 +35,11 @@ async function watcher(t, state, fail = false) {
   );
   let healthChecks = 0;
   const server = https.createServer(auth.tls, (request, response) => {
+    if (request.url === "/api/maintenance/prepare") {
+      assert.equal(request.method, "POST");
+      response.end(JSON.stringify({ protected: true }));
+      return;
+    }
     assert.equal(request.url, "/healthz");
     healthChecks++;
     response.writeHead(200, { "Content-Type": "application/json" }).end(
@@ -87,7 +92,7 @@ async function watcher(t, state, fail = false) {
     await new Promise((resolve) => server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  await waitFor(() => log.includes("等待空闲"));
+  await waitFor(() => log.includes("直接更新"));
   return {
     requests,
     log: () => log,
@@ -135,7 +140,7 @@ test("空闲重启入口提交独立用户单元后退出，执行终端无法�
     env,
     timeout: 5000,
   });
-  assert.match(stdout, /已提交网页空闲重启/);
+  assert.match(stdout, /已提交网页直接更新/);
   const args = JSON.parse(await readFile(record, "utf8"));
   assert(args.includes("--no-block"));
   assert(args.includes("--unit=claudex-web-restart-when-idle.service"));
@@ -149,7 +154,7 @@ test("空闲重启入口提交独立用户单元后退出，执行终端无法�
   ]);
   await assert.rejects(
     execute(process.execPath, [fileURLToPath(entry), "--watch"], { env }),
-    /空闲监视进程由 systemd 用户单元启动/,
+    /更新进程由 systemd 用户单元启动/,
   );
 });
 
@@ -170,7 +175,7 @@ else writeFileSync(${JSON.stringify(record)}, JSON.stringify(args));`,
     env: { ...process.env, PATH: directory + ":" + process.env.PATH },
     timeout: 5000,
   });
-  assert.match(stdout, /已提交网页空闲重启/);
+  assert.match(stdout, /已提交网页直接更新/);
   assert.deepEqual(JSON.parse(await readFile(record, "utf8")), [
     "--user",
     "start",
@@ -200,45 +205,17 @@ test("网页终端保持打开时执行重启，健康检查就绪后报告实�
   assert.deepEqual(app.requests, [], "等待程序不向终端或任务发送停止请求");
 });
 
-test("连接未就绪时等待，连接恢复后才重启", async (t) => {
-  const app = await watcher(t, { ...idle, ready: false });
-  await delay(2200);
-  assert.equal(await app.restarted(), null);
-  app.emit("lan/state", idle);
-  await waitFor(app.restarted);
-  assert.deepEqual(await app.exited, [0, null]);
-});
-
-test("实际轮次和提交阶段整理分别阻止重启，结束后保留打开的终端并重启", async (t) => {
+test("活动轮次、失联后台任务和未结束整理不作为重启门槛", async (t) => {
   const app = await watcher(t, {
     ...idle,
-    activeTurns: { thread: "turn" },
-    compactions: { thread: { id: "compact", status: "starting" } },
-  });
-  await delay(2200);
-  assert.equal(await app.restarted(), null);
-  app.emit("turn/completed", { threadId: "thread", turn: { id: "turn" } });
-  await waitFor(() => app.log().includes("0 个任务，1 个上下文整理"));
-  await delay(2200);
-  assert.equal(await app.restarted(), null);
-  app.emit("lan/compaction", {
-    threadId: "thread",
-    compaction: { id: "compact", status: "completed" },
+    activeTurns: { current: "still-running" },
+    backgroundTasks: { dead: "unknown" },
+    compactions: { current: { status: "starting" } },
   });
   await waitFor(app.restarted);
   assert.deepEqual(await app.exited, [0, null]);
+  assert(!app.log().includes("等待空闲"));
   assert.deepEqual(app.requests, []);
-});
-
-test("空闲等待期间新轮次取消重启，旧轮次结束不会解除新轮次占用", async (t) => {
-  const app = await watcher(t, idle);
-  app.emit("turn/started", { threadId: "thread", turn: { id: "new" } });
-  app.emit("turn/completed", { threadId: "thread", turn: { id: "old" } });
-  await delay(2200);
-  assert.equal(await app.restarted(), null);
-  app.emit("turn/completed", { threadId: "thread", turn: { id: "new" } });
-  await waitFor(app.restarted);
-  assert.deepEqual(await app.exited, [0, null]);
 });
 
 test("重启失败时返回失败状态并保留错误日志", async (t) => {
@@ -247,4 +224,33 @@ test("重启失败时返回失败状态并保留错误日志", async (t) => {
   assert.match(app.log(), /Command failed/);
   assert.equal(app.healthChecks(), 0);
   assert(!app.log().includes("通过健康检查"));
+});
+
+test("直接交接按指定服务命名独立更新单元，拒绝无效单元名", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "claudex-isolated-update-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const record = join(directory, "args.json");
+  await writeFile(
+    join(directory, "systemctl"),
+    `#!${process.execPath}\nimport{writeFileSync}from'node:fs';writeFileSync(${JSON.stringify(record)},JSON.stringify(process.argv.slice(2)));if(process.argv.includes('show'))console.log('FragmentPath=/fixture/unit\\nTransient=no');\n`,
+    { mode: 0o700 },
+  );
+  const env = {
+    ...process.env,
+    PATH: directory + ":" + process.env.PATH,
+    CLAUDEX_WEB_SERVICE_UNIT: "claudex-web-isolated.service",
+  };
+  await execute(process.execPath, [fileURLToPath(entry)], { env });
+  assert.deepEqual(JSON.parse(await readFile(record, "utf8")), [
+    "--user",
+    "start",
+    "--no-block",
+    "claudex-web-isolated-restart-when-idle.service",
+  ]);
+  await assert.rejects(
+    execute(process.execPath, [fileURLToPath(entry)], {
+      env: { ...env, CLAUDEX_WEB_SERVICE_UNIT: "../invalid" },
+    }),
+    /须为 systemd 服务单元名/,
+  );
 });

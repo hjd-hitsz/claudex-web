@@ -15,14 +15,35 @@ import { delimiter, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { authenticationFixture } from "../../tests/helpers/auth.mjs";
 const execute = promisify(execFile);
-for (const scenario of ["complete", "install-failure", "restart-failure"])
+for (const scenario of [
+  "complete",
+  "busy",
+  "install-failure",
+  "restart-failure",
+  "verify-failure",
+])
   test(`isolated update worker with separate npm environment: ${scenario}`, async () => {
-    const fail = scenario !== "complete";
+    const fail = !["complete", "busy"].includes(scenario);
     const directory = await mkdtemp(join(tmpdir(), "maintenance-worker-"));
     const { tls } = await authenticationFixture(directory);
-    const server = https.createServer(tls, (_request, response) =>
-      response.end(JSON.stringify({ version: { version: "4.0.2" } })),
-    );
+    let healthReads = 0;
+    const server = https.createServer(tls, (_request, response) => {
+      healthReads++;
+      response.end(
+        JSON.stringify({
+          version: { version: "4.0.2" },
+          ...(scenario === "verify-failure" && {
+            deployment: {
+              phase: "failed",
+              generation: 7,
+            },
+          }),
+          ...(scenario === "busy" && {
+            deployment: { phase: healthReads === 1 ? "updating" : "synced" },
+          }),
+        }),
+      );
+    });
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     try {
       const bin = join(directory, "bin");
@@ -65,6 +86,7 @@ if (${scenario === "restart-failure"} && count === 1) process.exit(1);
       );
       const job = {
         action: "update",
+        config: { configDir: directory },
         root,
         prefix: directory,
         packageName: "@hjd-hitsz/claudex-web",
@@ -79,6 +101,16 @@ if (${scenario === "restart-failure"} && count === 1) process.exit(1);
           npm_config_cache: join(directory, "npm-cache"),
         },
       };
+      await mkdir(join(directory, "updates"));
+      await writeFile(
+        join(directory, "updates/status.json"),
+        JSON.stringify({
+          generation: 7,
+          components: {
+            exchange: { phase: "failed", error: "fixture RPC denied" },
+          },
+        }),
+      );
       await writeFile(join(directory, "job.json"), JSON.stringify(job));
       const operation = execute(
         process.execPath,
@@ -98,10 +130,19 @@ if (${scenario === "restart-failure"} && count === 1) process.exit(1);
       else await operation;
       const status = JSON.parse(await readFile(job.statusFile));
       assert.equal(status.state, fail ? "failed" : "completed");
+      if (scenario === "verify-failure") {
+        assert.match(
+          status.error,
+          /业务验收失败.*exchange：fixture RPC denied/,
+        );
+        assert.match(status.error, /重试执行服务更新.*重试重启服务/);
+        assert.equal(healthReads, 2); // One failed verification per installed version, including rollback.
+      }
+      if (scenario === "busy") assert.equal(healthReads, 2);
       if (scenario !== "install-failure")
         assert.equal(
           JSON.parse(await readFile(restartsFile)),
-          scenario === "restart-failure" ? 2 : 1,
+          ["restart-failure", "verify-failure"].includes(scenario) ? 2 : 1,
         );
       assert.equal(
         (await readdir(directory)).some((name) =>

@@ -102,7 +102,7 @@ test(
       f.requests.map(({ method }) => method),
       ["state", "shutdown", "state"],
     );
-    assert.deepEqual(f.requests[1].params.revision, f.revision);
+    assert.equal(f.requests[1].params.revision.hash, f.revision.hash);
     assert.equal(f.adapter.state().params.revision.hash, f.revision.hash);
   },
 );
@@ -156,7 +156,7 @@ test(
       method: "lan/state",
       params: {
         ready: true,
-        revision: { hash: "newer", loadedAt: f.revision.loadedAt + 1 },
+        revision: { hash: "newer", loadedAt: f.revision.loadedAt + 60000 },
       },
     });
     await f.adapter.connect();

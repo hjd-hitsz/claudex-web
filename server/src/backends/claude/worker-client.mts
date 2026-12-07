@@ -31,7 +31,7 @@ import { workerRevision } from "./worker-revision.mjs";
 import { verifyPendingClaudeSecretary } from "./secretary-policy.mjs";
 import { guardedSecretaryOperations } from "../../../../shared/secretary-upgrade.mjs";
 import { readWorkerLines } from "./worker-lines.mjs";
-import { networkProxyEnvironment } from "../network-proxy.mjs";
+import { createWorkerOptions } from "./worker-options.mjs";
 import { executionBackend } from "../../../../shared/subagent-settings.mjs";
 import {
   captureNativeProcesses,
@@ -67,55 +67,14 @@ export function createClaudeWorkerAdapter<Client>({
   allowUpgrade = true,
 }: WorkerAdapterOptions<Client>) {
   const location = workerLocation(backend);
-  const options: WorkerOptions = {
-    generation: Date.now(),
-    backend,
-    runtimeEnv: {
-      ...Object.fromEntries(
-        [
-          "ANTHROPIC_AUTH_TOKEN",
-          "ANTHROPIC_API_KEY",
-          "ANTHROPIC_BASE_URL",
-          "ANTHROPIC_MODEL",
-          "ANTHROPIC_CUSTOM_HEADERS",
-          "CLAUDE_CODE_OAUTH_TOKEN",
-          "CLAUDE_CODE_EFFORT_LEVEL",
-          "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
-          "HTTP_PROXY",
-          "HTTPS_PROXY",
-          "ALL_PROXY",
-          "NO_PROXY",
-          "http_proxy",
-          "https_proxy",
-          "all_proxy",
-          "no_proxy",
-          "SSL_CERT_FILE",
-          "SSL_CERT_DIR",
-          "NODE_EXTRA_CA_CERTS",
-          "NODE_USE_ENV_PROXY",
-          "LANG",
-          "LC_ALL",
-        ]
-          .filter((key) => process.env[key] !== undefined)
-          .map((key) => [key, process.env[key]]),
-      ),
-      ...networkProxyEnvironment(backend.proxy),
-    },
-    config: {
-      codexHome: config.codexHome,
-      claudeHome: config.claudeHome,
-      configDir: config.configDir,
-      backendsFile: config.backendsFile,
-      defaultCwd: config.defaultCwd,
-      projectlessRoot: config.projectlessRoot,
-    },
-  };
+  const options = createWorkerOptions(backend, config);
   const pending = new Map<string, PendingRequest>();
   let socket: Socket | null = null;
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let upgradeRetry: ReturnType<typeof setTimeout> | undefined;
   let connecting: Promise<void> | undefined;
   let workerPid: number | undefined;
+  let actualRevision: WorkerOptions["revision"];
   let workerIdentity: ProcessIdentity | null = null;
   let closed = false,
     stopping = false,
@@ -127,6 +86,7 @@ export function createClaudeWorkerAdapter<Client>({
     params: {
       ready: false,
       error: null,
+      connectionStatus: "connecting",
       activeTurns: {},
       questions: [],
       compactions: {},
@@ -143,9 +103,6 @@ export function createClaudeWorkerAdapter<Client>({
       };
     broadcast(snapshot);
   }
-  function busy() {
-    return hasBackendWork(snapshot.params);
-  }
   function upgradeWhenIdle() {
     if (
       closed ||
@@ -157,7 +114,7 @@ export function createClaudeWorkerAdapter<Client>({
       !mayUpgrade ||
       upgrading ||
       upgradeRetry ||
-      busy() ||
+      hasBackendWork(snapshot.params) ||
       !options.revision
     )
       return;
@@ -289,6 +246,7 @@ export function createClaudeWorkerAdapter<Client>({
           ...snapshot.params,
           ready: false,
           error: "正在重新连接 Claude 后端…",
+          connectionStatus: "connecting",
         },
       };
       if (!closed && !stopping) {
@@ -309,6 +267,7 @@ export function createClaudeWorkerAdapter<Client>({
       throw error;
     }
     workerPid = initialized.pid;
+    actualRevision = initialized.revision;
     workerIdentity = (await captureNativeProcesses(workerPid)).owner;
     snapshot = latestState || initialized.state;
     outdated =
@@ -377,6 +336,7 @@ export function createClaudeWorkerAdapter<Client>({
           ...snapshot.params,
           ready: false,
           error: error instanceof Error ? error.message : String(error),
+          connectionStatus: "failed",
         },
       };
       publish();
@@ -453,6 +413,14 @@ export function createClaudeWorkerAdapter<Client>({
     state: () => snapshot,
     get ready() {
       return Boolean(socket && !socket.destroyed && snapshot.params.ready);
+    },
+    get runtime() {
+      return {
+        revision: actualRevision,
+        pid: workerPid,
+        pendingUpdate: outdated && mayUpgrade,
+        upgrading,
+      };
     },
     get workerPid() {
       return workerPid;

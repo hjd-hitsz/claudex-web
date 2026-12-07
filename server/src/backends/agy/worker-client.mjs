@@ -1,3 +1,4 @@
+import { readTarget } from "../../updates/target.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { findCli } from "../cli-installation.mjs";
 import { connectIpc, privateDirectory, workerLocation } from "./worker-ipc.mjs";
@@ -22,9 +23,17 @@ export function createAgyWorkerAdapter({
   let closed = false;
   let stopping = false;
   let upgradeRetry;
-  const revision = runtimeRevision(workerEntry);
+  let revision;
   let state = { method: "lan/state", params: { ready: false, questions: [] } };
 
+  function compatible() {
+    return (
+      !conversationToolEndpoint ||
+      (state.params.conversationProtocol === 1 &&
+        (!conversationToolEndpoint.exchangeProtocol ||
+          state.params.exchangeProtocol === 2))
+    );
+  }
   function publish(snapshot) {
     state = snapshot;
     broadcast(state);
@@ -40,7 +49,8 @@ export function createAgyWorkerAdapter({
   let stateRequest;
   let stateDirty = false;
   async function replaceWorker(peer, snapshot) {
-    const desired = await revision;
+    if (config?.configDir && (await readTarget(config))) return false;
+    const desired = await (revision ||= runtimeRevision(workerEntry));
     const current = snapshot.params.revision;
     const changedCode =
       desired.hash !== current?.hash &&
@@ -57,8 +67,11 @@ export function createAgyWorkerAdapter({
       const onExit = () => exited.resolve();
       peer.socket.once("close", onExit);
       try {
-        const result = await peer.call("shutdown", { revision: desired });
-        if (result?.replaced === false) return false;
+        const result = await peer.call("shutdown", {
+          revision: desired,
+          protocolChange: Boolean(changedProtocol),
+        });
+        if (result?.replaced === false) throw new Error("Worker 暂未接受替换");
         await exited.promise;
         clearTimeout(reconnect);
         reconnect = undefined;
@@ -97,11 +110,16 @@ export function createAgyWorkerAdapter({
   async function open() {
     await privateDirectory(location.directory);
     const event = (message) => {
+      if (message.method === "lan/state") {
+        updateState();
+        return;
+      }
       broadcast(message);
       if (
         message.id !== undefined ||
         message.method === "turn/started" ||
         message.method === "turn/completed" ||
+        message.method === "thread/nativeExecution/updated" ||
         message.method === "lan/turnQueue/updated" ||
         message.method === "serverRequest/resolved" ||
         (message.method === "item/completed" &&
@@ -142,6 +160,7 @@ export function createAgyWorkerAdapter({
           ...state.params,
           ready: false,
           error: failure || "正在连接 agy 执行服务",
+          connectionStatus: failure ? "failed" : "connecting",
         },
       });
       scheduleReconnect();
@@ -160,6 +179,12 @@ export function createAgyWorkerAdapter({
   }
   const conversation = (method, params) => {
     if (!connection) throw new Error("agy 执行服务暂时离线");
+    if (method === "deliver" && !compatible())
+      return Promise.resolve({
+        status: "deferred",
+        safeToRetry: true,
+        reason: "agy 执行服务协议等待更新",
+      });
     return connection.call("conversation/" + method, params);
   };
   function connect() {
@@ -169,7 +194,12 @@ export function createAgyWorkerAdapter({
       .catch((error) => {
         publish({
           ...state,
-          params: { ...state.params, ready: false, error: error.message },
+          params: {
+            ...state.params,
+            ready: false,
+            error: error.message,
+            connectionStatus: "failed",
+          },
         });
         scheduleReconnect();
         throw error;
@@ -183,7 +213,7 @@ export function createAgyWorkerAdapter({
     capabilities: agyCapabilities,
     workspaceOwner: "bridge",
     get ready() {
-      return state.params.ready;
+      return state.params.ready && !state.params.draining && compatible();
     },
     state: () => state,
     connect,
@@ -196,9 +226,6 @@ export function createAgyWorkerAdapter({
     async configure(next) {
       backend = {
         ...backend,
-        delegates: next.delegates,
-        delegationPrompts: next.delegationPrompts,
-        delegationSourcePrompts: next.delegationSourcePrompts,
         hiddenModels: next.hiddenModels,
       };
       if (connection) {
@@ -210,6 +237,13 @@ export function createAgyWorkerAdapter({
       try {
         if (!connection)
           throw new Error(state.params.error || "agy 执行服务尚未就绪");
+        if (
+          !compatible() &&
+          ["thread/start", "turn/start", "thread/compact/start"].includes(
+            message.method,
+          )
+        )
+          throw new Error("agy 执行服务协议正在更新，请保留输入等待同步");
         const packet = await connection.call("rpc", message);
         if (message.method) send(client, { id: message.id, result: packet });
       } catch (error) {

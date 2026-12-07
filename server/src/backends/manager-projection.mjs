@@ -8,6 +8,9 @@ export function publicBackendState(
   return {
     historyIdentity,
     ...backend,
+    ...(backend.type === "claude" && {
+      runtime: adapter?.runtime,
+    }),
     ...(backend.type === "codex" && {
       backgroundTerminalAvailable: background.available,
     }),
@@ -19,6 +22,9 @@ export function publicBackendState(
         cli.state(backend.id).installError,
     },
     ready: Boolean(adapter?.ready),
+    connectionStatus: error
+      ? "failed"
+      : adapter?.state().params.connectionStatus,
     capabilities: adapter?.capabilities || {},
     error: error || adapter?.state().params.error || null,
   };

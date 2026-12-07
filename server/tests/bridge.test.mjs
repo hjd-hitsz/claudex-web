@@ -230,18 +230,32 @@ test(
     const sockets = [];
     t.after(async () => {
       for (const socket of sockets) socket.terminate();
-      const exit = once(child, "exit");
-      child.kill();
-      await exit;
+      if (child.exitCode === null && child.signalCode === null) {
+        const exit = once(child, "exit");
+        child.kill();
+        await exit;
+      }
       for (const socket of upstream.clients) socket.terminate();
       await new Promise((resolve) => upstream.close(resolve));
       await rm(files, { recursive: true, force: true });
     });
     const url = await new Promise((resolve, reject) => {
+      let started = false;
+      let diagnostic = "";
       child.once("error", reject);
+      child.stderr.on("data", (bytes) => {
+        diagnostic = (diagnostic + bytes.toString()).slice(-8192);
+      });
+      child.once("exit", (code, signal) => {
+        if (!started)
+          reject(new Error(`桥接启动退出 (${signal || code})：${diagnostic}`));
+      });
       child.stdout.on("data", (bytes) => {
         const match = bytes.toString().match(/https:\/\/127\.0\.0\.1:\d+/);
-        if (match) resolve(match[0]);
+        if (match) {
+          started = true;
+          resolve(match[0]);
+        }
       });
     });
     async function connect(onState = () => {}) {
@@ -440,7 +454,15 @@ test(
     const health = await fetch(url + "/healthz");
     assert.equal(health.status, 200);
     assert.equal(health.headers.get("cache-control"), "no-store");
-    assert.deepEqual(await health.json(), { ready: true, version });
+    const { deployment, ...connectionHealth } = await health.json();
+    assert.deepEqual(connectionHealth, { ready: true, version });
+    assert.equal(
+      deployment.phase,
+      "failed",
+      "夹具未提供有效模型目录，业务验收失败应与连接就绪区分",
+    );
+    assert.ok(deployment.generation >= 1);
+    assert.deepEqual(Object.keys(deployment).sort(), ["generation", "phase"]);
     const videoPath = join(files, "preview.MP4");
     await writeFile(videoPath, Buffer.from([0, 1, 2, 3, 4]));
     const video = await fetch(

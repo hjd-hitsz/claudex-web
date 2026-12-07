@@ -9,16 +9,25 @@ export {
 export function sendRpcText(
   socket: Pick<WebSocket, "readyState" | "send">,
   text: string,
+  sent?: (error?: Error) => void,
 ) {
-  if (socket.readyState !== WebSocket.OPEN) return;
+  if (socket.readyState !== WebSocket.OPEN) {
+    sent?.(new Error("RPC 连接已关闭"));
+    return;
+  }
   if (Buffer.byteLength(text) <= RPC_FRAME_BYTES) {
-    socket.send(text);
+    if (sent) socket.send(text, sent);
+    else socket.send(text);
     return;
   }
   const bytes = Buffer.from(text);
   for (let offset = 0; offset < bytes.length; offset += RPC_FRAME_BYTES)
-    socket.send(bytes.subarray(offset, offset + RPC_FRAME_BYTES), {
-      binary: false,
-      fin: offset + RPC_FRAME_BYTES >= bytes.length,
-    });
+    socket.send(
+      bytes.subarray(offset, offset + RPC_FRAME_BYTES),
+      {
+        binary: false,
+        fin: offset + RPC_FRAME_BYTES >= bytes.length,
+      },
+      offset + RPC_FRAME_BYTES >= bytes.length ? sent : undefined,
+    );
 }

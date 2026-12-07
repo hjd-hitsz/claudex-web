@@ -4,6 +4,8 @@
 
 ## 后台终端回归
 
+构建后传入 `PLAYWRIGHT_MODULE` 和 `CHROME_PATH`，运行 `node --import ./tests/helpers/test-console.mjs tests/browser/native-background-tasks.mjs`，通过真实 Antigravity 与 Claude Code CLI、本地确定性模型端点和隔离网页实例，检查原生后台命令、子代理、离开返回、结果读取与单项停止能力。此入口屏蔽 systemd 并独立管理测试进程，证据保存在 `.cache/w2/native-browser/`。`tests/browser/native-background-layout.mjs` 另以协议夹具压测全部任务状态、长标题和命令、多任务、空态及读取失败，覆盖深浅主题、390px 窄屏与五档实际浏览器缩放，证据保存在 `.cache/w2/layout/`。
+
 构建后传入 `PLAYWRIGHT_MODULE` 和 `CHROME_PATH`，运行 `node tests/browser/background-sidebar.mjs`。无头浏览器使用隔离的模拟会话，检查终端归属、代理完成、历史迟到、同名标识、计数、标题省略和空态，覆盖深浅主题、桌面与手机以及 80% 至 200% 页面缩放。各场景的面板裁图与 DOM 断言结果保存在 `.cache/background-sidebar/`。
 
 子代理详情布局使用相同浏览器环境变量运行 `node --import ./tests/helpers/test-console.mjs tests/browser/subagent-layout.mjs`。`BROWSER_BUILD_DIR` 指定隔离的前端产物，`SUBAGENT_LAYOUT_OUTPUT` 指定证据目录；`BROWSER_BEFORE=1` 采集旧版对照。回归覆盖两类详情、执行信息、超时错误与键盘重试、深浅主题、桌面与手机及 80% 至 200% 缩放，逐滚动位置核对横向溢出、固定间距和首行字形边界；极窄窗口另核对执行信息入口及关闭焦点，并比较实际 Tab 操作与鼠标点击后的焦点外观。
@@ -11,6 +13,10 @@
 独立 MCP 服务与 Codex 适配的部署方式见[后台终端说明](background-tasks.md)。单元测试覆盖参数校验、日志、检查点改期、取消、终态竞争和投递恢复。运行 `node --import ./tests/helpers/test-console.mjs tests/integration/codex-background-terminal.mjs`，在 systemd 命令不可用的夹具中，以真实 Codex 和本机模拟 Responses 服务验证软检查进入模型请求、改期后同一个进程继续运行，以及最终退出单独投递。测试只推进隔离任务服务的时钟。默认场景先关闭网页桥接并确认原生对话卸载，再触发两次检查和最终退出。设置 `BACKGROUND_LIVE_BROWSER=1` 并传入 `PLAYWRIGHT_MODULE` 和 `CHROME_PATH`，通过网页核对检查时间、运行状态、无回复检查回执、刷新恢复、输出和终态。运行 `node tests/integration/claude-runtime-lifecycle.mjs` 对照 Claude SDK 的原生后台执行、停止和唤醒。
 
 运行 `node --import ./tests/helpers/test-console.mjs tests/integration/codex-background-live.mjs`，通过隔离网页桥接和真实 `gpt-6-luna` 验证执行选择。测试使用 `CODEX_VALIDATION_HOME`、`CODEX_HOME` 或默认 Codex 目录的 ChatGPT 文件认证，在临时目录运行。长下载和构建验证模型按预期耗时填写检查时间，构建在到期后提供仍在运行的阶段进度，核对模型以新估计改期，随后放行并验证完成续跑及文件校验。短命令使用前台执行。默认让模型可调用 `sleep`，设置 `BACKGROUND_SLEEP_DISABLED=1` 可对照。
+
+后台终端回归在生产构建后执行 `tests/browser/background-task-regression.mjs`，覆盖 Codex、Claude 和 Antigravity 的空白概览、活动任务及对话结果入口，检查启动时间对应的数值、可用模型、深浅主题、桌面、窄屏和五档页面缩放。夹具使用相对启动时间并在证据中标注协议模拟。真实时间验收运行 `tests/browser/codex-background-timing.mjs` 及 `NATIVE_BACKGROUND_TIMING=1` 的 `tests/browser/native-background-tasks.mjs`：前者使用生产 Codex 后台任务管理器和真实进程，后者使用真实 Claude/AGY CLI；在系统时钟下核对 5 秒和 65 秒，浏览器时钟单独模拟跨小时并标注。时间、截图及原生字段保存在 `.cache/background-timing/`。设置 `BROWSER_BEFORE=1`、`BROWSER_BUILD_DIR` 与 `BROWSER_BUILD_INFO` 可保留同场景改动前证据。`tests/integration/claude-background-occupancy.mjs` 通过普通进程部署的真实 Claude Worker IPC 验证死亡、终态、存活和缺失身份的占用及停止闸门；`tests/integration/claude-background-recovery.mjs` 核对真实 SDK 的单项停止隔离。证据保存在 `.cache/background-regression/`，Node 验证均预加载 `tests/helpers/test-console.mjs`。
+
+AGY 单项停止的隔离回归使用相同浏览器环境变量运行 `node --import ./tests/helpers/test-console.mjs tests/browser/agy-task-stop.mjs`。生产适配器连接本地任务服务与合成 ACP v1 CLI，启动两个真实后台子进程，实际点击停止第一项，核对第二项继续并完成、原生会话 PID 保持、请求仅包含目标 `background_cancel`。页面验证托管按钮可用及原生按钮的具体原因，覆盖深浅主题、桌面、窄屏、五档缩放与侧栏焦点。证据写入 `.cache/agy-task-stop/browser`，`server/tests/agy-task-stop.test.mjs` 同时覆盖来源混合、读取失败、标识碰撞和越权拒绝；整个入口使用临时配置及合成数据。
 
 ## 本地环境与源码启动
 
@@ -63,7 +69,7 @@ CLI 安装回归使用 `server/tests/cli-package.test.mjs` 验证原生平台包
 
 单元和发行包测试通过 `--import ./tests/helpers/test-console.mjs` 预加载测试专用 `Console`，将控制台日志统一送入 stderr。Node.js 将该文本流独立转换为测试日志事件，stdout 专供二进制测试事件，避免旧版测试运行器混读 Unicode 日志导致反序列化错误。模块加载、测试执行和清理阶段均使用同一入口，直接运行单个测试时同样携带此参数。`tests/test-console.test.mjs` 连续十次启动两个并行测试进程，核对中文、emoji、多参数、对象和调用栈日志完整保留，并核对真实断言失败仍返回非零退出状态。上游问题见 [nodejs/node#65934](https://github.com/nodejs/node/issues/65934)。
 
-原生集成夹具按协议事实构造输入并等待所属状态结算：Messages 正文同时覆盖字符串和文本块数组；容量覆盖使用原生测量作为恢复基线；父轮结束后继续核对子代理任务通知。角色修复分别构造已确认的不匹配和缺少角色证据，改写隔离原生索引前等待 CLI 进程退出。升级夹具复制完整运行依赖，环境检查等待新 Worker 的待更新状态清除。委派持久化读取 Exchange 运行文档与交付事实，回投通过生产交付适配器核对一次原生提交和最终回执。秘书项目隔离的验收范围见[秘书会话与委派](architecture/backends.md#42-antigravity-秘书后端与委派全链路)。
+原生集成夹具按协议事实构造输入并等待所属状态结算：Messages 正文同时覆盖字符串和文本块数组；容量覆盖使用原生测量作为恢复基线；父轮结束后继续核对子代理任务通知。角色修复分别构造已确认的不匹配和缺少角色证据，改写隔离原生索引前等待 CLI 进程退出。升级夹具复制完整运行依赖，环境检查等待新 Worker 的待更新状态清除。委派持久化读取 Exchange 运行文档与交付事实，回投通过生产交付适配器核对一次原生提交和最终回执。秘书项目隔离的验收范围见[秘书会话与委派](architecture/backends.md#42-antigravity-原生后端与双向委派)。
 
 桥接测试中，首个就绪快照及单次请求响应通过匹配后即移除的监听器读取，后续状态广播使用独立等待与断言。`node --import ./tests/helpers/test-console.mjs --test server/tests/bridge.test.mjs` 覆盖提问回答后的重连、新提问存在时旧提问重复结束触发的状态广播，以及数字请求 ID 的结束通知；固定事件顺序验证初始快照断言仅执行一次。推送后按提交 SHA 核对 GitHub Actions 的完整工作流结果，分别保留本地与远端检查记录。
 
@@ -78,6 +84,8 @@ CLI 安装回归使用 `server/tests/cli-package.test.mjs` 验证原生平台包
 网页维护回归使用 `node --import ./tests/helpers/test-console.mjs --test server/tests/service-maintenance*.test.mjs`，覆盖 systemd 命令夹具、真实 HTTPS 普通进程的 HTTP 重启、npm 安装失败、启动失败回滚、进程身份与退出期限。进程环境夹具将 npm 与 systemctl 放在不同目录，维护进程的 PATH 只含 systemctl，验证环境传递及安装、启动失败时的恢复。构建后运行 `CHROME_PATH=/path/to/chromium PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs node tests/browser/service-maintenance.mjs`，验证更新与重启按钮的点击、错误反馈、重试及进行状态，核对深浅主题、桌面与窄屏在 80% 至 200% 实际页面缩放下的按钮文案单行显示及卡片边界。截图及构建来源保存在 `.cache/service-maintenance/after`；使用 `BROWSER_BEFORE=1` 对照 `.cache/service-maintenance/before/dist` 中的基线构建。
 
 双后端统一范围、真实协议及工作区路由见[产品契约](architecture/backends.md)，首次请求、流式展示、轮次完成、刷新恢复和错误重试均纳入验收。
+
+委派迁移与快照交接回归使用 `node --import ./tests/helpers/test-console.mjs --test server/tests/delegation-configuration.test.mjs client/tests/delegation-compatibility.test.js client/tests/new-chat.test.js`，覆盖混合、仅顶层和仅旧格式配置、角色冲突保留、重复读取、缺字段快照及草稿恢复。构建后设置 `PLAYWRIGHT_MODULE` 与 `CHROME_PATH`，运行 `node --import ./tests/helpers/test-console.mjs tests/browser/delegation-compatibility.mjs`；无头独立浏览器验证同步提示、设置保存、双向按钮状态、生产受理函数的合成派发，以及深浅主题、窄屏和五档实际缩放。截图、受理记录和布局数据保存在 `.cache/delegation-compat/browser`；该夹具验证网页与受理链路，真实 CLI 和模型执行沿用原生集成验收。
 
 Antigravity 能力与存储格式回归使用隔离 SQLite 和 ACP 夹具。生产构建后，设置 `AGY_CAPABILITY_BROWSER_ONLY=1`、`PLAYWRIGHT_MODULE`、`CHROME_PATH` 运行 `node tests/browser/agy.mjs`，核对工具结果读取、整理、后台终端、档位提交反馈和分支改名。截图保存在 `AGY_BROWSER_OUTPUT_DIR`，默认目录为 `.cache/agy-browser`，并记录桌面、窄屏、深浅主题及五档实际页面缩放。
 
@@ -227,7 +235,9 @@ npm run check
 
 账户点数展示对照本机 Codex VS Code 客户端 `26.1021.22027` 的 `webview/assets/rail-menu-cae2fdac3263.js`：`fe` 读取并校验 `credits.balance`，`It` 展示余额，`banner-suppression-f959351fdc5c.js` 的 `O` 将后端点数字段映射到 `hasCredits`、`unlimited` 和 `balance`。原生客户端界面控制连接未提供，以上打包实现及本机 app-server 的 `CreditsSnapshot` 协议定义作为数据依据。网页保留百分比圆环，在展开详情中单独显示点数；余额四舍五入至最多两位小数并省略末尾的零，另覆盖零余额、无限额、暂缺、仅点数、稀疏通知、失败保留、完整读取清除和账户切换隔离。
 
-账户额度浏览器回归先执行 `npm run build`，再运行 `CHROME_PATH=/path/to/chromium node tests/browser/account-usage.mjs`。脚本注入隔离的 Pro 和 Plus 账户，核对默认圆环、账户行高度和单行重置信息，通过实际点击、Enter、空格、Esc 与外部点击验证详情收放；推进本地时钟并触发 30 秒倒计时回调，确认时间更新及后端请求数量。额度自动读取测试把 60 秒轮询缩短至 200 毫秒并按需启用，组件测试另行断言两个生产间隔。继续验证额度通知、接口失败、回到前台与设置页精简，覆盖浅色、深色、跟随系统深色、五档缩放、390px 窄屏和基础字号放大。截图及构建来源写入 `.cache/account-usage-compact-browser/after`。对照时将旧 `client/dist` 与 `build-info.json` 复制到 `.cache/account-usage-compact-before/`，分别命名为 `dist` 与 `build-info.json`，再以 `BROWSER_BEFORE=1` 运行同一脚本。
+账户额度浏览器回归先执行 `npm run build`，再运行 `CHROME_PATH=/path/to/chromium node tests/browser/account-usage.mjs`。脚本注入隔离的 Pro 和 Plus 账户，核对默认圆环、账户行高度和单行重置信息，通过实际点击、Enter、空格、Esc 与外部点击验证详情收放；推进本地时钟并触发 30 秒倒计时回调，确认时间更新及后端请求数量。额度自动读取测试把 60 秒轮询缩短至 200 毫秒并按需启用，组件测试另行断言两个生产间隔。继续验证额度通知、接口失败、回到前台与设置页精简，覆盖浅色、深色、跟随系统深色、五档缩放、390px 窄屏和基础字号放大。截图及构建来源写入 `.cache/account-usage-compact-browser/after`。设置 `BROWSER_AGY=1` 使用隔离 Antigravity 账号夹具，覆盖 Gmail 与企业邮箱、五种身份状态、API 密钥、深浅主题、五档缩放和 390px 侧栏开合及焦点，手动刷新检查独立加载反馈、保留值及观测时间，四种关键状态分别生成桌面、窄屏和深浅主题截图；可用 `BROWSER_OUTPUT_DIR` 指定证据目录，默认写入 `.cache/agy-w6-w7/browser/after`。对照时将旧 `client/dist` 与 `build-info.json` 复制到 `.cache/account-usage-compact-before/`，分别命名为 `dist` 与 `build-info.json`，再以 `BROWSER_BEFORE=1` 运行同一脚本。
+
+AGY 账号状态机运行 `node --import ./tests/helpers/test-console.mjs --test server/tests/agy-account*.test.mjs client/tests/account-identity.test.js`，使用隔离 CLI 覆盖身份与额度独立失败、认证失效、超时、并发合并与重试间隔。`node --import ./tests/helpers/test-console.mjs tests/integration/agy-account-reads.mjs` 按实际应用控制器入口统计同项目会话、跨项目、跨后端、快速切换和双标签页的账号 RPC 与合成 CLI 进程启动次数；`AGY_ACCOUNT_BASELINE` 可指向保存的源码树对照，结果路径由 `AGY_ACCOUNT_COUNTS_OUTPUT` 指定。
 
 界面发生可见变化时，同步检查 README 和其他文档引用的仓库图片，在同一提交中更新受影响的截图。README 的界面截图维护在 `docs/images/`：`desktop-light.png` 与 `desktop-dark.png` 使用相同演示数据和 1440 × 900 的桌面视口，`mobile.png` 与 `mobile-sidebar.png` 使用 390 × 844 的手机视口及 2 倍设备像素比，分别展示对话与侧栏额度。执行 `npm run build` 后运行 `CHROME_PATH=/path/to/chromium node tests/browser/readme.mjs`，脚本在独立浏览器配置中使用隔离演示项目、Plus 双窗口额度和模拟消息，实际打开文件预览、切换主题与手机侧栏，并检查默认折叠圆环及展开后的单行重置信息。生成的截图默认写入 `docs/images/`，可通过 `BROWSER_OUTPUT_DIR` 指定其他目录；展开状态的检查截图、构建来源和检查记录写入 `.cache/readme-screenshots/after`。README 通过 `picture` 随阅读环境切换桌面截图，手机截图放在可展开区域；更新后运行 Markdown HTML 浏览器回归，检查实际渲染中的图片、相对链接、折叠区域及窄屏排版。
 
@@ -389,7 +399,23 @@ Claude Code 使用 `client/src/assets/claude.svg` 中取自官方网站页首标
 
 构建后运行 `CHROME_PATH=/path/to/chromium BROWSER_OUTPUT_DIR=.cache/goal-browser node tests/browser/commands.mjs`，使用生产构建及隔离模拟对话核对目标创建、暂停、恢复、侧边编辑、预算、深浅主题、窄屏及 80%～200% 实际浏览器缩放；通过 Chromium 设置页调整页面缩放并核对 DPR。目标控制器测试覆盖通知与迟到请求、重复提交、失败重试和替换确认。`node --import ./tests/helpers/test-console.mjs tests/integration/codex-native-goals.mjs` 使用临时原生目录验证真实 Codex 的暂停目标创建、读取、编辑、清除与通知，模型调用为零；Claude 原生执行验证使用同样预加载入口运行 `tests/integration/claude-native-goals.mjs`，接入本机模拟模型服务，核对原生目标评估及预算生命周期。右侧目标面板采用单行标题、紧凑工具栏与独立滚动正文，预算默认收起，展开后验证输入与保存。
 
+AGY 目标回归使用 `node --import ./tests/helpers/test-console.mjs --test server/tests/agy-goal*.test.mjs client/tests/goals.test.js` 验证 Exchange 原子修改、CAS、幂等回执、逐调用去重、预算冲刷、缺报补账、hook 决策与故障取消、模型更新权限、后台合并及恢复。`tests/integration/agy-budget-release.mjs` 使用生产 Worker、Exchange、合成 CLI 与本机桩模型端点，验证有限预算执行、到点拦截、提高总额、改为不限及累计值不重置；每调用原始输入、输出、缓存、思考字段与时间点保存在 `.cache/agy-budget-release/integration`。该流程使用隔离 HOME/XDG 与合成 token，全部请求限定到回环地址。构建后运行 `tests/browser/agy-goals.mjs`，使用相同合成 CLI 与生产 Worker 验证预算编辑、到点动作、恢复、缺报、编辑冲突、深浅主题、390px、侧栏焦点及五档实际缩放。预算能力的产品启用与外部账号验收分别维护。
+
 Exchange 验证使用 `node --import ./tests/helpers/test-console.mjs tests/integration/exchange-service.mjs`，加 `--systemd` 验证用户服务模式；默认验证普通脱离进程。通过 `EXCHANGE_PROOF_DIR` 选择私有结果目录，记录真实 CLI/SDK 请求、沙箱拒绝、交付恢复及崩溃窗口；模型输出由隔离协议服务提供。`exchange-transactions.test.mjs` 与 `exchange-convergence.test.mjs` 验证决定先于答复、重连复用、不可变结案、矛盾证据和工作视图分化。旧消息账本写入器仅保留在 `tests/helpers/legacy-conversation-store.mjs` 生成迁移夹具，生产代码只读旧来源。
+
+Antigravity 原生执行回归使用 `node --import ./tests/helpers/test-console.mjs tests/integration/agy-native-execution.mjs`，以隔离 HOME/XDG、真实 CLI 和本机确定性模型端点核对普通命令、daemon、子代理、计划上下文及 MCP 清单。自动轮次、游标与租约异常回归位于 `agy-native-execution.test.mjs`。生产浏览器验收使用 `tests/browser/agy-native-mode.mjs`，覆盖计划模式持久恢复、委派入口移除、深浅主题、窄屏、侧栏焦点及 80%～200% 实际页面缩放。证据写入 `.cache/agy-w1`。真实模型的长期执行质量须使用获授权的隔离账户另行验收。
+
+### Antigravity 发布验收门槛
+
+完整 `npm run check` 覆盖类型、架构、格式、单元与组件、生产构建及发行包安装。原生集成使用隔离 HOME/XDG、临时工作区与本地确定性模型端点；浏览器使用生产资源、无头独立配置并关闭 GPU。报告分别列出模拟协议、真实 CLI/SDK、真实供应商与浏览器证据，记录版本、执行命令、输出、截图和源码范围。AGY 升级复查遵循[能力跟踪流程](future_plan.md#跟踪流程)。
+
+以下项目分别记录验收结果。确定性端点用于预算、协议和状态传播；账户身份与模型文件理解按对应外部能力及授权范围验收：
+
+1. **原生外部边界**：取得 AGY 官方稳定的任务列举、日志、单项取消及 daemon 执行轮次接口，或完成其实际原生格式的准入验证；覆盖任务控制、请求外执行边界、网页断连恢复与原生终态核对。当前按原生历史投影的证据与官方外部控制能力分别记录，单项停止按实际能力开放。
+2. **有限预算闭环**：使用合成 CLI、本机确定性模型端点、隔离 HOME/XDG 与合成 token，覆盖逐调用计量、缓存和思考去重、后台结果单次消费、并发后代、预算耗尽、提高预算、暂停恢复与缺报。生产 Worker 使用相同执行路径，真实账户和外部供应商请求由具体任务单独授权。
+3. **真实账户身份与真实模型文件理解**：用获授权的专用账户，将邮箱及账号切换与原生登录界面核对，并核对实际额度、认证失效与刷新。通过真实模型提交 PDF 和 Office 原件，验证自然工具选择、读取结果及基于文件内容的回答；附件路径传播和原生读取失败分别记录。
+
+各项报告分别记录已执行的协议、模型、账户及原生事实；有限预算的生产执行通过隔离闭环验收，外部账户验收按授权范围执行。
 
 ## 从源码运行后台服务
 
@@ -403,19 +429,27 @@ npm run service:status
 
 安装脚本创建用户级 `claudex-web.service`，运行网页桥接客户端。首次连接按配置目录启动独立 `claudex-exchange-<摘要>.service`，由该服务持有后端、账本和调度；Web 重启连接相同服务。无 systemd 用户管理器时使用普通脱离进程，功能与恢复边界相同。私有选项和日志位于 `<configDir>/exchange-service/`，包含运行环境，按凭据保管。已有 `codex-app-server.service` 保留代理、环境和启动设置；缺失时创建后端服务。被覆盖的网页服务配置备份到用户状态目录下的 `claudex-web/service-backups`。
 
-每次交付先核对 `systemctl --user show claudex-web.service -p WorkingDirectory -p ExecStart -p DropInPaths` 指向本次使用的源码和构建。当工作区切换时，同步检查覆盖配置，保留服务环境和配置目录。构建后通过以下命令等待任务与上下文整理结束，再更新持久服务：
+每次交付先核对 `systemctl --user show claudex-web.service -p WorkingDirectory -p ExecStart -p DropInPaths` 指向本次使用的源码和构建。当工作区切换时，同步检查覆盖配置，保留服务环境和配置目录。构建后通过以下兼容命令直接交接并更新持久服务：
 
 ```bash
 npm run service:restart-when-idle
 ```
 
-该命令启动已安装的持久用户单元 `claudex-web-restart-when-idle.service` 后立即返回。系统尚无持久单元时，命令提交同名临时单元。持久单元以源码目录作为工作目录，执行 `node --env-file-if-exists=.env scripts/restart-when-idle.mjs --watch`。进度通过 `journalctl --user -u claudex-web-restart-when-idle.service` 查看。确认任务与终端均已结束时，也可使用 `npm run service:restart`。终端状态和输出保存在桥接进程中，重启前应保护运行中的工作。
+独立隔离部署可用 `CLAUDEX_WEB_SERVICE_UNIT` 指定已有 Web 服务名；更新单元按该名称派生为 `<Web 服务名去掉 .service>-restart-when-idle.service`，交接、重启目标及 cgroup 归属校验共用该名称。各服务使用独立配置目录、端口、HOME 与后端数据，隔离验证使用合成 CLI 和本机模型端点。
 
-空闲判断使用连接就绪状态、对话轮次与上下文整理占用。打开的网页终端与任务分别处理，监视单元只执行网页服务重启。日志在等待数量改变时更新，重启后检查 `/healthz` 并报告实际运行版本。自动化交付还需核对 `lan/state` 的所需接口。`server/tests/restart-when-idle.test.mjs` 使用隔离的 systemd 命令与 HTTPS/WSS 服务，验证异步提交、单元归属、占用变化、健康检查和重启失败。
+该命令启动已安装的持久用户单元 `claudex-web-restart-when-idle.service` 后立即返回。系统尚无持久单元时，命令提交同名临时单元。持久单元以源码目录作为工作目录，执行 `node --env-file-if-exists=.env scripts/restart-when-idle.mjs --watch`。进度通过 `journalctl --user -u claudex-web-restart-when-idle.service` 查看。该命令名与单元名保留兼容，执行逻辑为直接交接。原生对话与后台执行继续由所属执行服务持有。网页交互终端的进程与缓冲区仍归 Web，部署前单独保护需要保留的交互终端。
+
+更新单元沿用 Web/Exchange 实际配置与执行环境，先保护已受理请求、发布目标，再直接重启 Web；全局任务、当前对话及 unknown 后台元数据均不阻止控制服务更新。已受理请求各有 30 秒的交接期限，失败保留原所有者；业务验收失败明确结束，本次健康检查最多 60 次。重启后核对 /healthz 与 lan/state。`server/tests/restart-when-idle.test.mjs` 验证活动轮次下直接更新，`exchange-handoff.test.mjs` 以真实进程和 IPC 验证活动轮次与延迟 RPC 跨交接保留，`direct-update.test.mjs` 验证期限、失联进程及失败状态。
 
 源码部署与全局安装使用相同服务名，同一用户使用一套部署。从源码切换到全局包时，将项目 `.env` 中需要保留的配置迁移到用户配置目录，再按[发行包安装说明](deployment.md#安装发行包)更新服务。
 
-重启后核对 Web 与 Exchange 进程 PID、启动时间、`/healthz` 构建标识和实际 `/app.js` 摘要。Exchange 代码或配置更新时客户端请求空闲替换，原生工作进行中保留当前服务并记录等待原因。网页退出测试另外核对执行服务 PID 和原生结果回投。增加按需加载模块时，同时验证生产资源路由与发行包内的 JavaScript、CSS 分块。
+普通进程部署在完整构建后执行 `npm run deployment:publish`，再通过原有进程管理方式启动或重启 Web；全局安装可执行包内 `scripts/publish-deployment-target.mjs`。撤回待执行目标使用相同命令加 `-- --withdraw`，下一次发布生成更高代次。首次启动会为缺少目标的配置目录建立初始目标。目标、选项及状态文件按凭据保管。更新机制与身份范围见[部署目标与执行服务更新](architecture/exchange.md#部署目标与执行服务更新)。
+
+重启后核对 Web 与 Exchange 进程 PID、启动时间、`/healthz` 构建标识、`deployment.phase` 和实际 `/app.js` 摘要。AGY 无活动所有权时独立换代，活动原生执行端通过兼容 IPC 隔离保留，Exchange 控制服务直接交接。网页退出测试另外核对执行服务 PID 和原生结果回投。增加按需加载模块时，同时验证生产资源路由与发行包内的 JavaScript、CSS 分块。
+
+更新回归使用 `node --import ./tests/helpers/test-console.mjs --test server/tests/worker-update.test.mjs server/tests/worker-coordinator.test.mjs server/tests/agy-worker-upgrade.test.mjs server/tests/agy-worker-reconnect.test.mjs`，普通进程实测运行 `node --import ./tests/helpers/test-console.mjs tests/integration/worker-update.mjs`。前者覆盖目标刷新、代码/协议差异、在途操作、并发租约、保护执行端和启动失败，后者使用生产 Worker、真实本机 IPC 及合成 CLI 验证符号链接升级、并发连接与撤回。真实 AGY 升级和真实模型连续性另行隔离验收。设置界面回归入口为 `tests/browser/worker-update.mjs`，浏览器配置见本章其他回归命令。
+
+Claude 部署业务验收运行 `node --import ./tests/helpers/test-console.mjs tests/integration/deployment-business.mjs`，使用隔离 Node、生产 Exchange 与 Claude Worker、已安装 SDK 和确定性 CLI 控制协议，覆盖第三方供应商可用且原生未登录、全部账户不可用、RPC 拒绝、模型格式错误，以及同代次失败保持和显式重试。证据默认写入 `.cache/deployment-business-fix/integration.json`，可用 `BUSINESS_PROOF_DIR` 指定目录；该入口验证控制协议读取，真实供应商模型执行另行取证。
 
 ## 打包与发布
 

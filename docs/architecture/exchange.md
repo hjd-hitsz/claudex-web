@@ -8,9 +8,9 @@ Exchange 是带履约契约的跨会话请求。契约包含参与会话、协�
 
 三个规范入口 `thread_chat`、`ask_codex`、`ask_claude` 都映射到同一个受理接口；名称按发起方和目标确定：Codex 会话向 Claude Code 使用 `ask_claude`，Claude Code 会话向 Codex 使用 `ask_codex`，agy 会话按目标使用任一 ask 入口，已有对等会话通过 `thread_chat` 寻址。各入口只负责参数规范化和入口注册项选择，统一受理层据此建立契约。入口名称表达交互目标，内部执行机制沿用自身领域名称。
 
-规范工具名已统一，ask 参数继续使用 `request`、`request_id`、`task_id`、`scope`、`taskSummary`。已加载旧工具表的在线会话仍可把 `delegate_task` 交给同一受理路径，新工具列表与模型描述只发布 ask 规范名。该弃用别名覆盖下一版本（预计 2026-12-10）及其实际发布日期后 14 天，预计约 2026-12-24 后彻底删除，权威期限和清理清单见[兼容别名移除计划](../future_plan.md#delegate_task-兼容别名移除)。当前在线 Worker 和 MCP 进程沿用已加载的旧闭包，新进程只发布规范工具；切换通过现有空闲升级流程完成。
+规范工具名已统一，ask 参数继续使用 `request`、`request_id`、`task_id`、`scope`、`taskSummary`。已加载旧工具表的在线会话仍可把 `delegate_task` 交给同一受理路径，新工具列表与模型描述只发布 ask 规范名。该弃用别名覆盖下一版本（预计 2026-12-10）及其实际发布日期后 14 天，预计约 2026-12-24 后彻底删除，权威期限和清理清单见[兼容别名移除计划](../future_plan.md#delegate_task-兼容别名移除)。当前在线 Worker 和 MCP 进程沿用已加载的旧闭包，新进程只发布规范工具；在线原生执行端按下文的保护交接契约保留。
 
-三个后端的会话 MCP 服务器统一使用 `claudex_conversation`，权威常量位于 `conversation-manager/names.mjs`。服务器名是客户端命名空间，工具身份仍是 `ask_codex` / `ask_claude` 等裸名称；客户端可呈现 `mcp__claudex_conversation__ask_codex`。旧 `claudex_conversations` 与 `claudex_delegation` 的接收和历史识别期限见[旧服务器名移除计划](../future_plan.md#旧会话-mcp-服务器名移除)。新注册只发布规范名；在线原生客户端保有的旧服务器路由仍由已加载的 MCP 进程处理，tools/call 到达服务端时通常已去掉前缀，已转发的旧限定名由入口统一还原为裸工具名。服务端无法替已经卸载旧路由的原生客户端重新寻址；该客户端在后续正常重建连接时取得新注册。在线会话通过空闲升级取得新注册。
+三个后端的会话 MCP 服务器统一使用 `claudex_conversation`，权威常量位于 `conversation-manager/names.mjs`。服务器名是客户端命名空间，工具身份仍是 `ask_codex` / `ask_claude` 等裸名称；客户端可呈现 `mcp__claudex_conversation__ask_codex`。旧 `claudex_conversations` 与 `claudex_delegation` 的接收和历史识别期限见[旧服务器名移除计划](../future_plan.md#旧会话-mcp-服务器名移除)。新注册只发布规范名；在线原生客户端保有的旧服务器路由仍由已加载的 MCP 进程处理，tools/call 到达服务端时通常已去掉前缀，已转发的旧限定名由入口统一还原为裸工具名。服务端无法替已经卸载旧路由的原生客户端重新寻址；该客户端在后续正常重建连接时取得新注册。新建原生连接取得新注册，已在执行的连接保留原工具路由。
 
 `read_delegation_step` 继续作为证据查询入口；它与 ask 命名的一致性留待单独决定，本阶段保持名称与行为。
 
@@ -101,7 +101,7 @@ pending、partial、verified、refuted、conflict 已纳入影子库合法值校
 
 受理策略来自四层快照的交集：`目标能力 ∩ 会话策略 ∩ Task 约束 ∩ 入口注册项`。快照包含版本、来源与派生结果，受理后持久化。路由按目标绑定和契约能力选择，策略按允许能力集合判断；消息类别和工具名承担参数映射职责，业务路径通过公共决策执行。现有 research/implementation 权限与 Task 约束保持对应。旧账本缺失策略快照时存为 null，并标记 legacy_snapshot，后续必须取得真实证据才能授权新操作。
 
-生产管理器运行于独立持久服务，复用 Worker 的私有 Unix IPC。服务以配置目录摘要标识 socket、systemd 单元和 Linux abstract socket 租约。Web 退出或 IPC 断开只释放客户端连接与订阅，任务、交互决定和回投继续。可用的 systemd 用户管理器通过独立 transient 单元托管并在崩溃后重启；普通 Linux 环境使用脱离 Web 的进程和私有日志。代码修订或配置变更在原生工作空闲时替换服务，忙碌时保留当前所有者。
+生产管理器运行于独立持久服务，复用 Worker 的私有 Unix IPC。服务以配置目录摘要标识 socket、systemd 单元和 Linux abstract socket 租约。Web 退出或 IPC 断开只释放客户端连接与订阅，任务、交互决定和回投继续。可用的 systemd 用户管理器通过独立 transient 单元托管并在崩溃后重启；普通 Linux 环境使用脱离 Web 的进程和私有日志。代码修订或配置变更直接替换控制服务；已受理 RPC 先完成确认，原生执行进程独立保留，耐久账本由后继控制服务恢复。
 
 生产账本为 `conversation-manager/exchange.sqlite`，启用 WAL 和 FULL 同步。统一受理在同一事务建立请求别名、Task、Exchange、Delivery 及可选 ExecutionWork。原生协调器的耐久文档也保存于该库，执行结论、结果 Exchange 和出站 Delivery 在同一 SQLite 事务提交。异步授权提交前再次核对所属连接，文档修订号以比较并交换拒绝迟到写入者。提交意图先于原生 I/O 保存；原生提交属于外部操作，重启通过尝试 ID、原生轮次与完整信封核对，取得明确未提交证据后才重试。
 
@@ -110,6 +110,22 @@ pending、partial、verified、refuted、conflict 已纳入影子库合法值校
 统一执行驱动位于 `exchange/execution-driver.mjs`，通过原生事实接口读取轮次、消费回执及结果，耐久文档将执行 phase、原生 request、decisions 和 notices 分开保存；`execution-facts.mjs` 统一归并委派与本地原生观察。审批与提问先提交决定，再提交带连接代次和幂等标识的答复尝试，传输确认与所属轮次完成证据分别记录。重连复用原决定；迟到观察追加证据，终态快照保留。
 
 每本旧账本首次读取时通过只读 SQLite 或 JSON 快照接入影子对账，切换记录保存来源、摘要、时间和所有者。旧源文件保留原字节，生产写入转到新 SQLite 文档。旧消息调度器在新服务内停用，执行驱动持有工作推进；适配器持有原生传输与历史事实，结果交付统一交给 Delivery 引擎。研究线程权限查询、侧栏过滤及后台终端从当前 SQLite 文档读取归属。回滚窗口保留旧来源和新库备份；回退前停止受理，并核对切换后的工作、未决交付和文档修订，避免用旧快照覆盖新增工作。
+
+## 部署目标与执行服务更新
+
+部署目标保存在配置目录的私有 `updates/target.json`，通过发布租约与原子写入递增 generation；代次决定先后，loadedAt 用于启动诊断。目标包含服务器与 shared 运行代码、根 prompt、Node 运行身份、依赖锁文件和直接依赖入口的摘要，执行配置与环境摘要、规范化后端配置、IPC 版本，以及 AGY 路径、realpath、设备/inode、内容摘要、CLI 版本和 ACP 预握手版本。发布前后复算运行摘要，拒绝构建期间的变化；源码更新须在完整构建后发布，已运行服务沿用既有目标。相同源码下的 CLI 身份或后端配置变化生成新代次。目标撤回使用更高代次，并释放待更新 Worker 的新工作准入围栏。
+
+Web 持有更新协调器，直接连接 AGY Worker，独立于 Exchange 和其他后端的工作推进。启动、目标发布、状态事件和重连触发核对，15 秒周期补偿遗漏事件。文件监听达到 inotify 实例或 watch 上限时保留即时及周期核对，watchError 保存错误码和实际间隔，网页继续启动。更新通知使用 lan/updates/state，执行快照仍由 lan/state 持有；updates/status.json 保存目标、实际身份、保护的执行所有者与失败原因。同一代次的业务失败保持 failed，明确重试或新目标重新开始核验。显式重试先等待在途核对结束，再重置失败并启动新的业务读取，旧 RPC 的迟到拒绝归于原尝试。
+
+Web 与 Exchange 直接交接控制权，不把模型轮次、委派、整理或后台工作计数作为门槛。Web 的受限维护入口 /api/maintenance/prepare 暂停新 RPC 准入，已受理 RPC 按原客户端和请求 ID 完成响应，30 秒内不能确认时明确失败并保留原所有者。Exchange 的 handoffProtocol=1 在单事件循环中暂停受理，分别排空已受理 RPC 与网关工具请求，再释放管理器、私有 socket 和配置目录对应的 abstract socket 租约；客户端在交接期间保留新请求，连接后继进程后提交。原生 Codex app-server 和 Claude/AGY 执行进程继续运行，后继 Exchange 从耐久账本与原生历史恢复，旧控制器停止后才取得单一调度写权。旧版服务缺少交接协议时明确报告版本边界，升级引导须先保护原生执行进程并确认已受理请求，不能自动强杀带请求的旧服务。
+
+AGY 的 ACP stdin/stdout、在途 session/prompt 与 stateDir 对应的 Worker 实例租约由原进程独占，当前协议不支持把这些文件描述符转给后继。隔离方式是新 Web/Exchange 控制器连接保留的兼容原生执行端：活动 AGY 记为 protected，继续受理原会话与新请求；Claude 的兼容执行端同样单独记录 protectedExecutors。诊断保留真实 PID、实际修订和目标修订，原生执行端的代码与工具注册继续归原进程持有。该执行所有者的保留不阻止控制服务更新完成；原生所有权释放后单独替换执行端。协议不兼容时明确失败，必须采用独立版本 socket 与按原生会话固定路由的隔离执行服务，避免两个版本同时写同一 Worker 状态或重放在途模型请求。AGY 无活动原生所有权时，交接租约保护完整构建与 CLI 预检、持久化冲刷、原子复核及后继启动。原生协议和模型目录观测以私有 native-metadata.json 保存，绑定二进制 realpath/内容摘要、后端、HOME 和代理配置，并校验记录完整性；匹配时发布预检与后继启动复用观测，二进制或配置变化重新握手。目录仍按五分钟周期更新，模型请求使用新建的原生会话。
+
+后台任务的 unknown 只作为诊断；带 PID 的条目用进程存活证据判断保护所有权，终态或已不存在进程不形成保护占用。缺少进程证据的 unknown 不建立更新锁，已确认存活的原生工作保留所属执行端。更新过程不把失联状态转写为成功终态。
+
+/healthz.ready 表示网页连接就绪；deployment.phase=synced 表示目标控制服务及兼容执行路由通过验收。AGY 的 protected 和其原生实际修订单独显示，不能当作原生执行端已换代的证据。实际进程、路径和修订通过登录后诊断读取。必要业务读取按后端划分：AGY 核对模型、配置和持久会话，以及 IPC/ACP 兼容，部署不刷新账户或额度；账户与额度由独立账户操作读取。Codex 核对模型与账号。Claude 按原生账户及已启用供应商逐条传入 providerId 核验；原生未登录记为 unavailable，有可读供应商身份和非空模型目录时通过。原生账户及供应商均不可用时明确失败；已启用路径的 RPC 拒绝、身份或模型格式错误、已认证路径的空目录均进入 failed。businessPaths 保存各路径的账户可用性、模型数量和额度支持情况；供应商额度不支持独立记为 unsupported。Codex 沿用原生空目录和空账户语义；AGY 的独立 Worker 核对要求非空模型目录和可读持久会话。
+
+后端以 connectionStatus 区分 connecting 与 failed；重新连接中的提示保留等待，连接尝试失败后的具体错误立即进入 failed。原生握手尚未就绪且没有错误，或执行端明确报告 upgrading 时，核对保留 updating；同一部署代次从首次等待起累计最多 60 秒，超时进入 failed，重试或新目标重置等待期限。就绪事件合并到当前核对之后立即执行，交接后重新读取。维护任务最多进行 60 次健康检查，不重置次数；业务失败立即结束并保留组件原因，超时结束本次更新。修复原因后，在设置中重试执行服务更新；维护任务的失败状态释放提交门闩，可再次提交重启服务。systemd 和普通进程使用相同目标、请求保护和恢复契约。操作见[源码后台服务](../development.md#从源码运行后台服务)。
 
 ## 不变式
 

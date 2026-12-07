@@ -1,0 +1,29 @@
+.worker-update {
+  margin-block: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.worker-update-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.worker-update p {
+  margin-block: 6px;
+  overflow-wrap: anywhere;
+}
+.worker-update summary {
+  cursor: pointer;
+  margin-block: 8px;
+}
+.worker-update dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+}
+.worker-update dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

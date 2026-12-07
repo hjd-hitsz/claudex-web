@@ -27,7 +27,7 @@ npm install -g ./claudex-web-4.3.3.tgz
 
 仓库安装命令按 Git 标签选择最新稳定版源码；Release 的 `.tgz` 包含预构建网页资源，可用于固定版本安装。两种方式均通过 npm 获取运行依赖。
 
-文件差异与撤销校验需要服务环境能够运行 `git`。文件变更汇总也支持 Git 仓库以外的目录；“撤销”遇到后续修改冲突时会保留当前文件。升级后先等待当前任务和网页终端结束，再重启网页服务并刷新页面，以使用更新后的功能。
+文件差异与撤销校验需要服务环境能够运行 `git`。文件变更汇总也支持 Git 仓库以外的目录；“撤销”遇到后续修改冲突时会保留当前文件。更新直接交接网页与会话控制服务，当前原生对话和后台工作继续执行；网页恢复连接后刷新页面即可使用新功能。网页交互终端由 Web 持有，更新前单独保护其进程和输出。
 
 代码粘贴的文件候选需要桥接服务环境能够运行 `rg`（ripgrep）并访问对话的工作目录。搜索遵循项目忽略规则，正文在查询前立即插入，命中一至三个文件时显示文件名及行号。
 
@@ -93,7 +93,7 @@ TLS_KEY=/absolute/path/to/privkey.pem
 AUTH_SESSION_DAYS=30
 ```
 
-两项证书路径须同时设置，并允许服务用户读取；私钥权限应设为 600。域名、IP 或证书有效期变化时更新证书并在空闲时重启网页服务。需要重新生成自动证书时，在服务停止后将整个 `tls` 目录移至备份位置，再启动服务；客户端需重新核对和信任新证书。
+两项证书路径须同时设置，并允许服务用户读取；私钥权限应设为 600。域名、IP 或证书有效期变化时更新证书并通过维护入口交接重启网页服务。需要重新生成自动证书时，在服务停止后将整个 `tls` 目录移至备份位置，再启动服务；客户端需重新核对和信任新证书。
 
 网页端口只接受 HTTPS。旧的 HTTP 书签应改为 HTTPS；切换地址前，请先保存旧页面中的未发送草稿；新地址会单独保存浏览器偏好。使用反向代理时，浏览器到代理及代理到网页服务两段都使用 TLS，代理应验证上游证书，保留访问端的原始 Host、Origin 和 WebSocket 升级头，并使用 `Forwarded` 或 `X-Forwarded-For` 标记转发。Codex 后端的 `ws://` 仅限本机回环地址，跨主机后端必须使用 `wss://`。
 
@@ -142,7 +142,7 @@ npm install -g @openai/codex
 npm install -g @anthropic-ai/claude-code
 ```
 
-CLI 自动从当前 Node.js 的安装目录、服务 PATH 和用户 `~/.local/bin` 查找。systemd 服务安装时记录当前 Node.js 和 PATH；更换 Node.js 安装后重新执行 `claudex-web service install` 并在空闲时重启网页服务。Claude Code 复用 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）中的认证、技能、插件和历史；Codex 沿用 `CODEX_HOME`（默认 `~/.codex`）及既有 app-server 连接。使用原生账户时，先在服务电脑以同一账户完成 CLI 登录。
+CLI 自动从当前 Node.js 的安装目录、服务 PATH 和用户 `~/.local/bin` 查找。systemd 服务安装时记录当前 Node.js 和 PATH；更换 Node.js 安装后重新执行 `claudex-web service install` 并通过维护入口交接重启网页服务。Claude Code 复用 `CLAUDE_CONFIG_DIR`（默认 `~/.claude`）中的认证、技能、插件和历史；Codex 沿用 `CODEX_HOME`（默认 `~/.codex`）及既有 app-server 连接。使用原生账户时，先在服务电脑以同一账户完成 CLI 登录。
 
 在「设置 → 模型服务商」点击「添加供应商」，填写名称、API 地址、凭据和模型标识。可在 Claude Code 停用时配置供应商。启用后，点击顶部文件夹左侧的后端图标选择 Claude Code，再从输入框选择「供应商/模型」。已有 Claude 对话可在任务结束后更换供应商或模型并继续。
 
@@ -174,11 +174,17 @@ Claude Code 的对话、配置和原生账户状态保存在本机 CLI 原有目
 
 安装官方 Antigravity CLI，使桥接服务可从运行环境发现 `agy`。在「设置 → 后端 → Antigravity」启用后端、选择显示的原生模型并按需设置代理。执行服务连接本机 `agy acp`，CLI 使用自己的认证。代理只作用于 Antigravity 进程，Codex 和 Claude Code 继续使用各自的网络配置。
 
-账号登录和切换由 Antigravity CLI/App 管理，网页登录与后端连接就绪分别表示网页访问和运行时通信状态。SSH 终端与后台服务具有不同的原生运行环境，可能使用不同的原生凭据上下文；网页复用原生选择，不管理或同步这些登录态。任务结束后停用并重新启用 Antigravity 可重建连接，原生运行时据此重新读取自己的状态。认证与连接的职责边界见[原生后端契约](architecture/backends.md#42-antigravity-秘书后端与委派全链路)。
+账号登录和切换由 Antigravity CLI/App 管理，网页登录与后端连接就绪分别表示网页访问和运行时通信状态。SSH 终端与后台服务具有不同的原生运行环境，可能使用不同的原生凭据上下文；网页复用原生选择，不管理或同步这些登录态。任务结束后停用并重新启用 Antigravity 可重建连接，原生运行时据此重新读取自己的状态。认证与连接的职责边界见[原生后端契约](architecture/backends.md#42-antigravity-原生后端与双向委派)。
 
-在「设置 → 委派」配置 Codex 和 Claude Code 的接收开关、模型与思考强度，再为各发起端选择提示词。Codex 和 Claude Code 默认使用原生助手。需要秘书时，在当前对话的输入区开启「委派模式」。秘书可以直接回复，或按需向已开启接收的另一端派单。双向委派共用本机工作区。Antigravity 在输入区选择接收端，两路都启用时默认显示 Codex，点击图标在两端切换。独立 agy 服务在 `backends/agy` 保存会话映射、委派任务和回执，Codex 与 Claude Code 发起的任务保存在配置目录的 `delegation`。systemd 部署为 agy 使用独立用户单元，普通进程部署使用独立后台进程。侧栏账户组件显示 Antigravity CLI 提供的额度。
+在「设置 → 委派」配置 Codex 和 Claude Code 的接收开关、模型与思考强度，再为各发起端选择提示词。Codex 和 Claude Code 默认使用原生助手。需要秘书时，在当前对话的输入区开启「委派模式」。秘书可以直接回复，或按需向已开启接收的另一端派单。双向委派共用本机工作区。Antigravity 使用原生普通代理执行命令与子代理，在输入区可切换计划模式。其独立服务在 `backends/agy` 保存会话映射和原生执行事实。Codex 与 Claude Code 的公共委派设置保存在 `backends.json` 的 `delegation` 节点，任务保存在配置目录的 `delegation`，沿用 Exchange 持久账本。systemd 部署为 agy 使用独立用户单元，普通进程部署使用独立后台进程。侧栏账户组件显示原生邮箱和额度；点击额度展开详情，可用“刷新账号”重新核对登录身份。API 密钥模式或登录失效时，账号行提供刷新按钮。超时保留上次邮箱并显示“待更新”；原生 CLI/App 切换账号后可主动刷新，前台自动读取也会核对变化。
 
-在「设置 → 委派 → 提示词预设」编辑默认提示词或添加具名预设。默认提示词适用于未选择具名预设的发起端，也可在 Antigravity 停用时编辑。自定义默认正文以 `0600` 权限保存在配置目录的 `backends/agy/secretary.md`。载入内置模板并保存后清除该覆盖文件。三个发起端在后续秘书轮次应用已保存的角色。Antigravity 的原生代理定义维护于 `prompt/secretary/secretary.md`。
+在「设置 → 委派 → 提示词预设」编辑默认提示词或添加具名预设。默认提示词适用于未选择具名预设的发起端，也可在 Antigravity 停用时编辑。自定义默认正文以 `0600` 权限保存在配置目录的 `delegation/secretary.md`。载入内置模板并保存后清除该覆盖文件。Codex 与 Claude 在后续秘书轮次应用已保存的角色。内置正文维护于 `prompt/secretary/secretary.md`。
+
+## 目标与预算
+
+在支持目标的后端输入 `/goal`，填写目标后创建。目标摘要和侧边面板提供暂停、恢复、编辑与清除；预算展开后可调整总额，已用量继续累计。暂停后的后台结果仍可查看，恢复时继续核对未处理结果。
+
+Antigravity 网页目标保存在独立执行服务中，刷新网页后恢复当前状态。计量缺报时，摘要同时显示已记录用量、完整性与等待原因，剩余量显示“—”；计量补齐后才受理自动续跑。供应商额度错误显示为目标用量受限。有限 Token 预算目标正常执行，按非缓存输入与输出累计；达到总额后停止新的调用，提高总预算或改为不限后继续执行，保留已用量与后台结果消费记录。原生旧 `/goal` 存在时，页面显示清理提示与待提供的控制入口，普通消息及目标执行保持阻塞；明确的原生取消或完成记录同步后，网页目标进入暂停状态。计划模式用于规划当前任务，网页目标用于持续推进已保存的任务。后台任务面板显示原生命令和子代理的状态、结果与分页日志，单项停止依据原生控制能力开放。
 
 ## 配置
 
@@ -199,13 +205,13 @@ systemd 服务会记录安装时的配置目录，后续启动继续使用该目
 
 相对 `DEFAULT_CWD` 同样以用户配置目录为基准。建议为工作目录填写绝对路径，便于核对任务实际使用的位置。
 
-修改配置前先等待任务结束并退出网页终端，保存后执行 `claudex-web service restart`；前台运行时重新启动网页进程。修改端口后使用新端口访问。
+修改网页配置前保存交互终端需要保留的工作，保存后通过 `claudex-web service restart-when-idle` 交接重启；前台运行时重新启动网页进程。修改端口后使用新端口访问。
 
 `CODEX_APP_SERVER_URL` 用于指定网页连接地址。已有后端服务的监听地址继续由其服务配置管理，修改连接地址时需与实际后端保持一致。Codex 后端的环境配置见下一节。
 
 ## systemd 服务
 
-选择 systemd 托管时，用 `claudex-web service install` 安装并启用 `claudex-web.service`，同时创建缺失的 `codex-app-server.service`。安装保留已有后端配置，并让正在运行的服务继续运行。可用 `claudex-web service start`、`stop` 和 `restart` 管理网页服务，使用 `claudex-web service restart-when-idle` 等待当前任务和上下文整理结束后重启。运行 `loginctl enable-linger "$USER"` 可让用户服务在开机后、登录前启动，是否需要管理员操作由系统授权策略决定。
+选择 systemd 托管时，用 `claudex-web service install` 安装并启用 `claudex-web.service`，同时创建缺失的 `codex-app-server.service`。安装保留已有后端配置，并让正在运行的服务继续运行。可用 `claudex-web service start`、`stop` 和 `restart` 管理网页服务，使用兼容命令 `claudex-web service restart-when-idle` 保护已受理请求并直接交接重启。运行 `loginctl enable-linger "$USER"` 可让用户服务在开机后、登录前启动，是否需要管理员操作由系统授权策略决定。
 
 安装脚本创建的后端服务从用户配置目录下的 `.env.backend` 读取环境变量，可在其中配置后端代理。已有后端服务的代理、登录环境和启动设置继续由原服务配置管理。更改后端配置后，在所有相关对话和终端空闲时重启后端服务。
 
@@ -246,17 +252,17 @@ claudex-web service install
 claudex-web service restart-when-idle
 ```
 
-最后一个命令提交空闲重启后返回，由独立的 systemd 用户单元等待网页服务观察到的任务和上下文整理结束，再重启网页服务。Claude Code 独立执行服务继续保留后台任务，代码及配置更新在该服务完全空闲后完成。打开或隐藏的网页终端不会阻塞更新。切换 Node.js 版本或 npm prefix 后，也需重新安装服务并重启，以更新服务中的安装路径。
+最后一个命令名保留兼容，提交后由独立 systemd 用户单元保护已受理请求并直接更新 Web 与会话控制服务。当前原生对话及后台任务继续运行，活动执行进程通过兼容连接保留，实际修订单独记录；业务读取失败明确结束本次更新。网页交互终端由 Web 持有，更新前单独保护其进程与输出。切换 Node.js 版本或 npm prefix 后，也需重新安装服务并重启，以更新服务中的安装路径。
 
 4.1.0、4.1.1 的网页更新若报 `spawn npm ENOENT`，在安装程序的服务账户下执行上述终端升级命令，安装 4.1.2 或后续版本并完成服务重启。新版本的网页更新任务会沿用服务的 Node.js/npm 路径及网络环境。
 
-通过 `journalctl --user -u claudex-web-restart-when-idle.service` 查看等待进度和重启结果。单元在网页服务重启后检查 `/healthz`，连接就绪时报告实际运行版本，重启或健康检查失败时记录错误。
+通过 `journalctl --user -u claudex-web-restart-when-idle.service` 查看请求交接与重启结果。单元在网页服务重启后检查 `/healthz`，控制服务与兼容执行路由的业务读取通过后报告完成；交接、业务或健康检查失败时记录具体错误并结束本次操作。
 
-升级后刷新网页，在“设置 → 更新与重启”核对产品版本。`claudex-web version --json` 查看当前磁盘安装包，`/healthz` 中的 `version` 查看实际运行的服务，便于确认重启是否生效。
+升级后刷新网页，在“设置 → 更新与重启”核对产品版本，在“设置 → 后端”查看会话服务及 Antigravity 执行服务的同步、执行保护、更新或失败状态，展开诊断可核对目标与实际身份并重试。源码与普通进程的目标发布和撤回操作见[源码后台服务](development.md#从源码运行后台服务)。`claudex-web version --json` 查看当前磁盘安装包，`/healthz` 中的 `version` 查看实际运行的服务，便于确认重启是否生效。
 
-需要回退程序时，使用目标旧版本 Release 的 `.tgz` 安装地址重新安装，执行 `claudex-web service install`，再等待空闲后重启。用户配置继续保留；涉及配置或数据迁移的版本，先查看对应发布说明。
+需要回退程序时，使用目标旧版本 Release 的 `.tgz` 安装地址重新安装，执行 `claudex-web service install`，再通过维护入口交接重启。用户配置继续保留；涉及配置或数据迁移的版本，先查看对应发布说明。
 
-服务安装会备份被覆盖的网页服务文件，默认位置为 `~/.local/state/claudex-web/service-backups/时间戳/`；设置 `XDG_STATE_HOME` 时采用其下的对应目录。回退服务路径时，将备份的 `claudex-web.service` 恢复到用户服务目录，默认 `~/.config/systemd/user/`；设置 `XDG_CONFIG_HOME` 时使用其下的 `systemd/user/`。执行 `systemctl --user daemon-reload`，确认原安装路径仍可用，再等待空闲后重启网页服务。
+服务安装会备份被覆盖的网页服务文件，默认位置为 `~/.local/state/claudex-web/service-backups/时间戳/`；设置 `XDG_STATE_HOME` 时采用其下的对应目录。回退服务路径时，将备份的 `claudex-web.service` 恢复到用户服务目录，默认 `~/.config/systemd/user/`；设置 `XDG_CONFIG_HOME` 时使用其下的 `systemd/user/`。执行 `systemctl --user daemon-reload`，确认原安装路径仍可用，再通过维护入口交接重启网页服务。
 
 ## 数据保存与迁移
 
@@ -337,7 +343,7 @@ Claude Code 的网络代理使用服务器可访问的代理地址和端口，�
 
 在设置的“更新与重启”查看当前版本和最新稳定版。服务启动时及每小时自动检查，也可点击“检查更新”。通过 npm 全局安装的部署，发现新版后可点击“更新至版本号”完成更新和重启，服务账户须具有安装目录写权限。新版本先在隔离目录完成安装与校验，启动失败会恢复原安装。源码部署先更新源码并构建，再点击“重启服务”。有新版时更新按钮可点击，部署或权限检查失败会在操作后显示原因。
 
-通过 systemd 用户服务运行时，维护任务由独立用户单元执行；通过 `claudex-web start`、`npm start` 或 Node.js 直接启动时，由独立维护进程完成更新，并按原 Node.js、启动参数、工作目录和环境重新启动网页。原网页退出后，维护和新网页进程继续运行，日志保存在网页配置目录的 `maintenance/worker.log` 和 `maintenance/web.log`。后端 CLI 正在安装或更新时，网页更新与重启会提示等待当前任务结束。
+通过 systemd 用户服务运行时，维护任务由独立用户单元执行；通过 `claudex-web start`、`npm start` 或 Node.js 直接启动时，由独立维护进程完成更新，并按原 Node.js、启动参数、工作目录和环境重新启动网页。原网页退出后，维护和新网页进程继续运行，日志保存在网页配置目录的 `maintenance/worker.log` 和 `maintenance/web.log`。维护入口对已受理请求设置交接期限，原生对话与后台执行保留所属运行时；验证失败明确结束本次维护并显示诊断。
 
 “重启服务”随时可用于重新启动整个网页服务进程，执行期间连接短暂中断，网页自动重连。网页交互终端会结束，请先保存文件编辑。原生后端由其独立服务管理。更新完成后保存编辑并手动刷新网页加载新版界面。维护进度保存在网页配置目录的 `maintenance/status.json`，执行日志可通过 `journalctl --user -u claudex-web-maintenance` 查询。
 

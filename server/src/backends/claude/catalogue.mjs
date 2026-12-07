@@ -135,6 +135,13 @@ export function createClaudeCatalogue({
           native.mcpServerStatus(),
         ],
       );
+      if (
+        !Array.isArray(models) ||
+        models.some(
+          (model) => typeof model?.value !== "string" || !model.value.trim(),
+        )
+      )
+        throw new Error("Claude Code 原生模型目录格式无效");
       const records = provider
         ? provider.models.map((value) => {
             const metadata = {

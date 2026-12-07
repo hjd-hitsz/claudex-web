@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, delimiter, join } from "node:path";
 import { createServiceMaintenance } from "../src/service-maintenance.mjs";
@@ -137,23 +137,55 @@ test("maintenance routes reject unsupported requests", async () => {
   assert.equal(code, 405);
 });
 
-test("active conversations reject maintenance without scheduling a task", async () => {
+test("active conversations start maintenance after protecting accepted requests", async () => {
   const configDir = await mkdtemp(join(tmpdir(), "maintenance-busy-"));
   let launched = 0;
   const service = createServiceMaintenance({
     config: { configDir },
     version: { version: "4.0.1" },
-    isBusy: () => true,
+    prepare: async () => {},
     run: async (command) => {
       if (command === "systemd-run") launched++;
       return { stdout: String(process.pid) };
     },
   });
   try {
-    await assert.rejects(service.start("restart"), /请结束后重试/);
-    assert.equal(launched, 0);
+    assert.equal((await service.start("restart")).task.state, "restarting");
+    assert.equal(launched, 1);
+    assert.equal(service.switching, true);
+  } finally {
+    service.close();
+    await rm(configDir, { recursive: true, force: true });
+  }
+});
+
+test("persisted business verification failure permits an explicit restart retry", async () => {
+  const configDir = await mkdtemp(
+    join(tmpdir(), "maintenance-business-retry-"),
+  );
+  let submissions = 0;
+  const service = createServiceMaintenance({
+    config: { configDir, port: 1234 },
+    version: { version: "4.0.1" },
+    run: async (command) => {
+      if (command === "systemd-run") submissions++;
+      return { stdout: String(process.pid) };
+    },
+  });
+  try {
+    await service.start("restart");
+    assert.equal(service.switching, true);
+    await writeFile(
+      join(configDir, "maintenance/status.json"),
+      JSON.stringify({
+        state: "failed",
+        error: "exchange: fixture RPC denied",
+      }),
+    );
+    assert.equal((await service.status()).task.state, "failed");
     assert.equal(service.switching, false);
-    assert.equal((await service.status()).task, null);
+    assert.equal((await service.start("restart")).task.state, "restarting");
+    assert.equal(submissions, 2);
   } finally {
     service.close();
     await rm(configDir, { recursive: true, force: true });

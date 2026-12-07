@@ -63,7 +63,11 @@ test("大图片请求按小文本帧传输，保留完整图片与 Unicode 正�
     },
   };
   const received = once(receiver, "message");
-  sendRpcText(client, JSON.stringify(request));
+  await new Promise((resolve, reject) =>
+    sendRpcText(client, JSON.stringify(request), (error) =>
+      error ? reject(error) : resolve(),
+    ),
+  );
   const [bytes, binary] = await received;
   assert.equal(binary, false);
   assert.deepEqual(JSON.parse(bytes), request);

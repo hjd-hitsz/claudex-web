@@ -100,11 +100,12 @@ test("生产 Exchange 客户端的本机文件回复直接来自 Web Worker，�
   });
   await new Promise((resolve) => server.listen(location.socket, resolve));
   await chmod(location.socket, 0o600);
-  const replies = [];
+  const replies = [],
+    events = [];
   const bridge = createExchangeServiceClient({
     config,
     version: {},
-    broadcast() {},
+    broadcast: (event) => events.push(event),
     send: (_client, message) => replies.push(message),
   });
   t.after(async () => {
@@ -129,4 +130,13 @@ test("生产 Exchange 客户端的本机文件回复直接来自 Web Worker，�
   });
   assert.deepEqual(received, ["snapshot", "receive"]);
   assert.deepEqual(replies[1].result, { native: true });
+  const snapshots = events.filter(
+    (event) => event.method === "lan/state",
+  ).length;
+  await bridge.receive(client, { id: 3, method: "lan/updates/retry" });
+  assert.equal(
+    events.filter((event) => event.method === "lan/state").length,
+    snapshots,
+  );
+  assert.ok(events.some((event) => event.method === "lan/updates/state"));
 });

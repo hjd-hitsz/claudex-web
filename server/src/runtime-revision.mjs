@@ -1,47 +1,85 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { join, relative } from "node:path";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const revisions = new Map();
-async function files(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
+async function files(directory, optional = false) {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(
+    (error) => {
+      if (optional && error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
   const nested = await Promise.all(
     entries
-      .filter((entry) => !entry.name.startsWith("."))
-      .map((entry) => {
-        const path = join(directory, entry.name);
-        return entry.isDirectory()
+      .filter((e) => !e.name.startsWith("."))
+      .map((e) => {
+        const path = join(directory, e.name);
+        return e.isDirectory()
           ? files(path)
-          : /\.(mjs|json)$/.test(entry.name)
+          : /\.(mjs|json|md)$/.test(e.name)
             ? [path]
             : [];
       }),
   );
   return nested.flat();
 }
-async function revision(entry, loadedAt) {
+export async function runtimeRevision(entry, directory = root) {
   const paths = [
-    ...(await files(join(root, "server", "src"))),
-    ...(await files(join(root, "shared"))),
-    join(root, "package.json"),
+    ...(await files(join(directory, "server", "src"))),
+    ...(await files(join(directory, "shared"))),
+    ...(await files(join(directory, "prompt"), true)),
+    join(directory, "package.json"),
   ].sort();
-  const content = await Promise.all(paths.map((path) => readFile(path)));
   const hash = createHash("sha256");
-  paths.forEach((path, index) => {
-    hash.update(relative(root, path));
-    hash.update(content[index]);
-  });
+  for (const path of paths) {
+    hash.update(relative(directory, path));
+    hash.update(await readFile(path));
+  }
+  const dependencies = createHash("sha256").update(
+    JSON.stringify([process.version, process.platform, process.arch]),
+  );
+  for (const name of ["package-lock.json", "node_modules/.package-lock.json"]) {
+    const value = await readFile(join(directory, name)).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return "absent";
+    });
+    dependencies.update(value);
+  }
+  const pkg = JSON.parse(
+    await readFile(join(directory, "package.json"), "utf8"),
+  );
+  const require = createRequire(join(directory, "package.json"));
+  for (const name of Object.keys(pkg.dependencies || {}).sort()) {
+    try {
+      const path = require.resolve(name);
+      dependencies
+        .update(name)
+        .update(path)
+        .update(await readFile(path));
+    } catch (error) {
+      if (
+        !["MODULE_NOT_FOUND", "ERR_PACKAGE_PATH_NOT_EXPORTED"].includes(
+          error.code,
+        )
+      )
+        throw error;
+      dependencies.update(name + ":package-only");
+    }
+  }
+  const codeHash = hash.digest("hex");
+  const dependencyHash = dependencies.digest("hex");
   return {
-    loadedAt,
+    loadedAt: Date.now(),
     entry,
-    hash: hash.digest("hex"),
-    version: JSON.parse(await readFile(join(root, "package.json"), "utf8"))
-      .version,
+    codeHash,
+    dependencyHash,
+    hash: createHash("sha256")
+      .update(codeHash)
+      .update(dependencyHash)
+      .digest("hex"),
+    version: pkg.version,
   };
-}
-export function runtimeRevision(entry) {
-  if (!revisions.has(entry)) revisions.set(entry, revision(entry, Date.now()));
-  return revisions.get(entry);
 }
