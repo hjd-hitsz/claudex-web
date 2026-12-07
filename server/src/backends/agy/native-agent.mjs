@@ -6,7 +6,7 @@ import { nativePath } from "./tmp_function/native-history-index.mjs";
 export const secretaryName = "claudex-secretary";
 const unknown = (reason) => ({
   status: "unknown",
-  error: "无法确认 Antigravity 秘书角色：" + reason,
+  error: "无法确认 Antigravity 普通代理：" + reason,
 });
 
 export function reportUnknownAgyRole(evidence, nativeId) {
@@ -36,7 +36,7 @@ export async function savedAgyAgent(
       .get(nativeId)?.agent_name;
     if (typeof agent !== "string" || !agent.trim())
       return unknown("原生会话摘要缺少角色名称");
-    return { status: agent === secretaryName ? "matched" : "mismatch", agent };
+    return { status: agent !== secretaryName ? "matched" : "mismatch", agent };
   } catch (error) {
     return unknown(error.message);
   } finally {

@@ -5,9 +5,7 @@ import { agyHistoryPrompt } from "./tmp_function/session-history.mjs";
 
 export { agyPromptBlocks } from "./tmp_function/embedded-resources.mjs";
 
-const continuation = readPromptSections("delegation/workflow.md")(
-  "secretaryContinuation",
-);
+const continuation = readPromptSections("backends/agy.md")("continuation");
 
 export async function compileAgyPrompt(
   session,
@@ -17,6 +15,13 @@ export async function compileAgyPrompt(
   execution,
 ) {
   const { input } = activity;
+  if (input.mode === "plan" && !input.nativeCommand) {
+    const first = blocks.findIndex((part) => part.type === "text");
+    if (first >= 0)
+      blocks = blocks.map((part, index) =>
+        index === first ? { ...part, text: "/plan " + part.text } : part,
+      );
+  }
   let promptBlocks = input.userInput
     ? await execution.forwardingContext(session.id, blocks)
     : blocks;

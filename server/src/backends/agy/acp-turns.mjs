@@ -19,9 +19,15 @@ export function createAgyTurns({
   commands,
   toolResults,
   idle,
+  native,
+  goalRuntime,
 }) {
   async function prompt(session, record, input, blocks, accepted) {
     if (active.has(session.id)) throw new Error("agy 会话已有正在执行的轮次");
+    const existing = entries.get(session.id);
+    if (existing) await native?.sync(existing);
+    if (native?.busy(session.id))
+      throw new Error("原生后台执行状态正在同步，请稍后发送");
     const turn = {
       id: record.id,
       turnNumber: session.turns.length + 1,
@@ -47,6 +53,8 @@ export function createAgyTurns({
     try {
       const role = await readRole();
       const { entry, repair } = await prepareSession(session, role, activity);
+      if (native?.busy(session.id))
+        throw new Error("原生后台执行状态正在同步，请稍后发送");
       if (
         input.nativeCommand &&
         !(await commands(entry)).some(
@@ -58,6 +66,12 @@ export function createAgyTurns({
         );
       await applyAcpSelection(entry, input, session);
       activity.compaction.prepare(entry.nativeId);
+      const goalContext = await goalRuntime?.().prepare(
+        session,
+        activity,
+        entry,
+      );
+      if (goalContext && !input.goalRunId) blocks = [goalContext, ...blocks];
       const {
         promptBlocks,
         contextPending,
@@ -66,6 +80,7 @@ export function createAgyTurns({
       } = await compileAgyPrompt(session, blocks, activity, repair, execution);
       const processStart =
         record.peerPrompt && (await acpProcessIdentity(entry.client.pid));
+      native?.prepare(entry, turn, promptBlocks);
       const submitted = await store.change((data) => {
         if (activity.cancelled) return false;
         const notice = data.notices[record.noticeId];
@@ -80,6 +95,8 @@ export function createAgyTurns({
           s.nativeContextPending = true;
         }
         s.nativeId = entry.nativeId;
+        s.mode =
+          entry.config.mode?.currentValue === "plan" ? "plan" : "default";
         s.model = entry.config.model || s.model;
         s.effort = entry.config.effort || s.effort;
         if (record.peerPrompt) {
@@ -93,6 +110,12 @@ export function createAgyTurns({
           s.turns = s.turns.filter(({ id }) => id !== record.id);
         }
         s.turns.push(turn);
+        if (activity.goalRunId) {
+          const run = s.goalRuns?.[activity.goalRunId];
+          for (const key of run?.results ?? [])
+            if (s.goalBackgroundResults?.[key])
+              s.goalBackgroundResults[key].consumedAt = nowSeconds();
+        }
         if (record.noticeId) notice.status = "submitting";
         return true;
       });
@@ -113,13 +136,17 @@ export function createAgyTurns({
         threadSettings: {
           model: entry.config.model,
           reasoningEffort: entry.config.effort,
-          collaborationMode: { mode: "default" },
+          collaborationMode: {
+            mode:
+              entry.config.mode?.currentValue === "plan" ? "plan" : "default",
+          },
         },
       });
       activity.entry = entry;
       activity.contextChanged =
         Boolean(repair) ||
         (session.model && entry.config.model !== session.model);
+      entry.initialUsagePending = false;
       activity.submitted = true;
       activity.run = startAgyPromptRun(entry, promptBlocks, (error) =>
         notify("error", {
@@ -127,6 +154,7 @@ export function createAgyTurns({
         }),
       );
       const result = await activity.run.done;
+      await native?.capture(entry);
       activity.promptUsage = result.usage;
       activity.peerAccepted = Boolean(record.peerPrompt);
       activity.submitted = false;
@@ -221,7 +249,12 @@ export function createAgyTurns({
         active.delete(session.id);
         const entry = entries.get(session.id);
         if (entry) idle(session.id, entry);
-        done.resolve();
+        if (entry) await native?.sync(entry);
+        try {
+          await goalRuntime?.().settled(session, activity);
+        } finally {
+          done.resolve();
+        }
       }
     }
     return { turn };
@@ -266,7 +299,7 @@ export function createAgyTurns({
       requireActive();
       const { turn } = activity;
       activity.run.steer(promptBlocks);
-      activity.input.delegateTo = input.delegateTo;
+      activity.input.mode = input.mode;
       turn.items.push(item);
       activity.announced.add(item.id);
       const notify = (method, params) =>
@@ -277,7 +310,10 @@ export function createAgyTurns({
           threadSettings: {
             model: entry.config.model,
             reasoningEffort: entry.config.effort,
-            collaborationMode: { mode: "default" },
+            collaborationMode: {
+              mode:
+                entry.config.mode?.currentValue === "plan" ? "plan" : "default",
+            },
           },
         });
       await store

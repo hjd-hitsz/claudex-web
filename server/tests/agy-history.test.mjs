@@ -254,8 +254,8 @@ test("摘要库角色证据区分匹配、不同和缺失", async (t) => {
     "INSERT INTO conversation_summaries VALUES ('x', 'claudex-secretary'), ('y', 'default'), ('z', NULL)",
   );
   db.close();
-  assert.equal((await savedAgyAgent("x", directory)).status, "matched");
-  assert.equal((await savedAgyAgent("y", directory)).status, "mismatch");
+  assert.equal((await savedAgyAgent("x", directory)).status, "mismatch");
+  assert.equal((await savedAgyAgent("y", directory)).status, "matched");
   assert.equal((await savedAgyAgent("z", directory)).status, "unknown");
 });
 
@@ -286,7 +286,7 @@ test("ACP 协议和单项能力分别核对", async (t) => {
   assert.equal(sessions.capabilities().resume, false);
   const saved = { id: "web", nativeId: "original" };
   await assert.rejects(sessions.replay(saved), /session\/load/);
-  await assert.rejects(sessions.prepareHistory(saved), /systemPrompt\.append/);
+  await assert.rejects(sessions.prepareHistory(saved), /session\/resume/);
   assert.equal(saved.nativeId, "original");
   assert(!calls.includes("session/resume"));
   protocolVersion = 2;
@@ -320,14 +320,26 @@ async function roleFixture(t, readAgent) {
                 _meta: { antigravity: { systemPrompt: { append: true } } },
               },
             };
-          if (method === "session/new")
-            return { sessionId: "new-native-" + ++nextNativeId };
-          if (method === "session/prompt" && agent === "claudex-compactor") {
+          if (["session/new", "session/resume"].includes(method)) {
+            const sessionId =
+              params.sessionId || "new-native-" + ++nextNativeId;
+            onUpdate("session/update", {
+              sessionId,
+              update: {
+                sessionUpdate: "available_commands_update",
+                availableCommands: [{ name: "compact" }],
+              },
+            });
+            return { sessionId };
+          }
+          if (method === "session/prompt") {
+            assert.equal(agent, undefined);
             onUpdate("session/update", {
               sessionId: params.sessionId,
               update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: '{"summary":"续接记录"}' },
+                sessionUpdate: "compaction_update",
+                compactionId: "native-checkpoint",
+                status: "completed",
               },
             });
             return { stopReason: "end_turn" };
@@ -350,7 +362,7 @@ async function roleFixture(t, readAgent) {
 
 const unknownRole = { status: "unknown", error: "缺少角色证据" };
 
-test("prepareSession 允许角色未确认的既有会话和新会话，按秘书配置发送诊断", async (t) => {
+test("prepareSession 允许角色未确认的既有会话和新会话，使用普通代理且保持原生项目设置", async (t) => {
   const { directory, sessions, calls, warnings } = await roleFixture(
     t,
     async () => unknownRole,
@@ -373,16 +385,11 @@ test("prepareSession 允许角色未确认的既有会话和新会话，按秘�
   );
   for (const { method, params } of calls)
     if (method === "session/new" || method === "session/resume")
-      assert(params._meta.antigravity.systemPrompt.append);
-  for (const id of ["original", fresh.nativeId])
-    assert(
-      warnings.mock.calls.some(({ arguments: [message] }) =>
-        message.includes(`角色未确认 (${id}) 缺少角色证据`),
-      ),
-    );
+      assert.equal(params._meta.antigravity.systemPrompt, undefined);
+  assert.equal(warnings.mock.callCount(), 0);
 });
 
-test("prepareSession 对已确认的角色不匹配仍使用新原生会话", async (t) => {
+test("prepareSession 沿用传入原生身份且不再修复为秘书角色", async (t) => {
   const { directory, sessions, calls, warnings } = await roleFixture(
     t,
     async (id) =>
@@ -395,7 +402,7 @@ test("prepareSession 对已确认的角色不匹配仍使用新原生会话", as
     cwd: directory,
     nativeId: "original",
   });
-  assert.match(entry.nativeId, /^new-native-/);
+  assert.equal(entry.nativeId, "original");
   assert.deepEqual(
     calls
       .filter(({ method }) => method === "session/resume")
@@ -405,8 +412,8 @@ test("prepareSession 对已确认的角色不匹配仍使用新原生会话", as
   assert.equal(warnings.mock.callCount(), 0);
 });
 
-test("createNative 在角色未确认时完成整理并保存带诊断的检查点", async (t) => {
-  const { directory, store, sessions, warnings } = await roleFixture(
+test("普通代理在角色未确认时沿原会话完成原生整理", async (t) => {
+  const { directory, store, sessions, calls, warnings } = await roleFixture(
     t,
     async () => unknownRole,
   );
@@ -420,16 +427,20 @@ test("createNative 在角色未确认时完成整理并保存带诊断的检查�
   await sessions.compact(before).completion;
   const after = (await store.read()).sessions.web;
   assert.equal(after.id, before.id);
-  assert.equal(after.previousNativeId, before.nativeId);
-  assert.match(after.nativeId, /^new-native-/);
-  assert.deepEqual(after.contextCheckpoint, {
-    summary: "续接记录",
-    throughTurnId: "first",
-    pending: true,
-  });
+  assert.equal(after.previousNativeId, undefined);
+  assert.equal(after.nativeId, before.nativeId);
+  assert.equal(after.contextCheckpoint, undefined);
   assert.equal(after.turns.at(-1).compaction.status, "completed");
-  assert.equal(after.turns.at(-1).compaction.roleWarning, unknownRole.error);
-  assert.match(warnings.mock.calls[0].arguments[0], /角色未确认.*缺少角色证据/);
+  assert.equal(after.turns.at(-1).compaction.roleWarning, undefined);
+  assert.equal(warnings.mock.callCount(), 0);
+  assert.equal(
+    calls.filter(({ method }) => method === "session/new").length,
+    0,
+  );
+  const submitted = calls.find(({ method }) => method === "session/prompt");
+  assert.equal(submitted.params.sessionId, before.nativeId);
+  assert.equal(submitted.params.prompt[0].text, "/compact");
+  assert(calls.every(({ agent }) => agent === undefined));
 });
 
 test("改写拒绝轮次、排队、整理、委派与待投递结果占用", () => {

@@ -374,3 +374,64 @@ test("子代理完成不发送系统通知", async () => {
   await f.notifications.completed("child", { id: "done", status: "completed" });
   assert.equal(f.sent.length, 0);
 });
+
+test("AGY 完成事实在 active 清空或同步占位时幂等写完成点，阅读后重放保持已读", async () => {
+  for (const active of [{}, { "backend:agy:demo": "native-sync:native" }]) {
+    const f = fixture();
+    const id = "backend:agy:demo";
+    const calls = [];
+    f.set({ active, unreadCompletions: {} });
+    const events = createEvents({
+      get: f.get,
+      set: f.set,
+      records: {
+        turnRevisions: new Map(),
+        recordTurnTimings() {},
+        recordThreadActivity() {},
+      },
+      catalog: { loadThreads: async () => {} },
+      account: { refreshUsage() {} },
+      notifications: { completed: (...args) => calls.push(args) },
+    });
+    const event = {
+      method: "turn/completed",
+      params: { threadId: id, turn: successfulTurn },
+    };
+    events.handle(event);
+    assert.equal(f.get().unreadCompletions[id], successfulTurn.id);
+    assert.equal(calls.length, 1);
+    f.set({ current: { id }, unreadCompletions: {} });
+    events.handle(event);
+    f.set({ current: null });
+    events.handle(event);
+    assert.equal(f.get().unreadCompletions[id], undefined);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("完成通知等待空闲时保留同一轮次和 native-sync 占位候选", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const turnId of [successfulTurn.id, "native-sync:native"]) {
+    const f = fixture();
+    const stop = f.notifications.start();
+    let idle = false;
+    f.rpc.call = async () =>
+      idle
+        ? idleSnapshot
+        : { complete: true, activities: [{ threadId: "a", turnId }] };
+    await f.notifications.setEnabled(true);
+    await f.notifications.completed("a", successfulTurn);
+    f.set({ active: { a: turnId } });
+    t.mock.timers.tick(1500);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(f.sent.length, 0);
+    idle = true;
+    f.set({ active: {} });
+    t.mock.timers.tick(1500);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(f.sent.length, 1);
+    await f.notifications.completed("a", successfulTurn);
+    assert.equal(f.sent.length, 1);
+    stop();
+  }
+});

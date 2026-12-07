@@ -37,6 +37,13 @@ export const hasAgyHistoryAction = (method) => Object.hasOwn(actions, method);
 
 export function assertHistoryIdle(method, session, data, work) {
   const { id } = session;
+  if (
+    session.nativeExecution?.status === "syncing" ||
+    Object.values(session.nativeTasks || {}).some((t) =>
+      ["running", "starting", "unknown"].includes(t.status),
+    )
+  )
+    throw new Error("请先等待原生任务与执行状态同步结束");
   if (work.pending) throw new Error("此对话有排队输入，请等待发送完成");
   if (
     work.active ||

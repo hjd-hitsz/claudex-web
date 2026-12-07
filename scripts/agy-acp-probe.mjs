@@ -3,7 +3,6 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { secretaryAgent } from "../server/src/backends/agy/secretary-prompts.mjs";
 
 // 候选方法仅探测固定名称。操作均限定在临时空会话中。
 function methods(cwd, sessionId) {
@@ -70,15 +69,11 @@ async function probeEnvironment(root) {
     ),
   );
   const skill = join(cwd, ".agents", "skills", "probe-skill");
-  const secretary = join(cwd, ".agents", "agents", "claudex-secretary");
-  await Promise.all(
-    [skill, secretary].map((dir) => mkdir(dir, { recursive: true })),
-  );
+  await mkdir(skill, { recursive: true });
   await writeFile(
     join(skill, "SKILL.md"),
     "---\nname: probe-skill\ndescription: ACP probe skill\n---\n\nProbe instructions.\n",
   );
-  await writeFile(join(secretary, "agent.md"), secretaryAgent);
 
   // Gemini 提供方允许用占位密钥创建会话，模型端点指向本地无效端口。
   await writeFile(
@@ -101,15 +96,10 @@ async function probeEnvironment(root) {
   };
 }
 
-function connect({ cwd, env }, agent) {
+function connect({ cwd, env }) {
   const child = spawn(
     "agy",
-    [
-      "acp",
-      "--disable-telemetry",
-      "--include-default-customizations=false",
-      ...(agent ? ["--agent=" + agent] : []),
-    ],
+    ["acp", "--disable-telemetry", "--include-default-customizations=false"],
     { cwd, env, stdio: ["pipe", "pipe", "pipe"] },
   );
   let current;
@@ -263,14 +253,7 @@ async function main() {
     const environment = await probeEnvironment(root);
     const client = connect(environment);
     try {
-      const result = await probe(client, environment.cwd);
-      const secretary = connect(environment, "claudex-secretary");
-      try {
-        const role = await probe(secretary, environment.cwd);
-        return { ...result, secretaryCommandUpdates: role.commandUpdates };
-      } finally {
-        await secretary.close();
-      }
+      return await probe(client, environment.cwd);
     } finally {
       await client.close();
     }

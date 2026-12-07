@@ -1,7 +1,10 @@
-import { readPromptSections, renderPrompt } from "../../prompts.mjs";
-import { resourceTarget } from "../../../../shared/backend-identity.mjs";
+import { agyBackgroundMethods } from "./tmp_function/background-tasks.mjs";
+import { agyCapabilities } from "../../../../shared/backend-capabilities.mjs";
+import { createAgyGoalService } from "./goal-service.mjs";
+import { projectNativeExecutionState } from "./native-execution.mjs";
+import { createAgyBackgroundTasks } from "./background-tasks.mjs";
 import { createAgyConversationDelivery } from "./conversation-delivery.mjs";
-import { createAgyQuota } from "./quota.mjs";
+import { createAgyAccountService } from "./account.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -15,13 +18,10 @@ import {
   createAgyNativeHistoryActions,
   hasAgyHistoryAction,
 } from "./tmp_function/native-history-actions.mjs";
-import { agyBackgroundMethods } from "./tmp_function/background-tasks.mjs";
-import { delegationBackgroundMethods } from "../delegation/background-tasks.mjs";
 import { agyPluginMethods } from "./tmp_function/plugin-status.mjs";
 import { createAcpSessions } from "./acp-session.mjs";
 import { countAgyCompactions } from "./context-usage.mjs";
-import { assertDelegatesIdle, createDelegations } from "./delegations.mjs";
-import { currentResultNotice } from "../delegation/delegation-store.mjs";
+import { createAgyExecutionBridge } from "./execution-bridge.mjs";
 import {
   agyHistoryMethods,
   isDelegationThread,
@@ -36,8 +36,6 @@ import { createHistoryPages } from "../history-pages.mjs";
 import { createProductMethods } from "../../bridge/product-methods.mjs";
 import { assertConversationOperation } from "../../bridge/conversation-policy.mjs";
 
-const workflow = readPromptSections("delegation/workflow.md");
-
 export function createAgyAdapter({
   backend: initialBackend,
   config,
@@ -51,8 +49,8 @@ export function createAgyAdapter({
   let error = "";
   const store = createConfiguredAgyStore(backend, config);
   const getBackend = () => backend;
-  const quota = createAgyQuota(getBackend);
-  const execution = createDelegations({
+  const account = createAgyAccountService(getBackend);
+  const execution = createAgyExecutionBridge({
     store,
     getBackend,
     config,
@@ -60,6 +58,8 @@ export function createAgyAdapter({
     emit,
     sessions: () => sessions,
     conversationEndpoint,
+    goals: () => goals,
+    goalRuntime: () => goalRuntime,
   });
   const sessions = createAcpSessions({
     store,
@@ -67,12 +67,23 @@ export function createAgyAdapter({
     socket,
     execution,
     emit,
+    goalRuntime: () => goalRuntime,
   });
-  const background = agyBackgroundMethods({ config, store });
   const plugins = agyPluginMethods({
     getBackend,
     defaultCwd: config.defaultCwd,
     entries: sessions.entries,
+  });
+  const backgroundTasks = createAgyBackgroundTasks({
+    store,
+    sessions,
+    managed: agyBackgroundMethods({ config, store }),
+  });
+  const { goals, goalRuntime } = createAgyGoalService({
+    store,
+    sessions: () => sessions,
+    backend,
+    emit,
   });
   const active = sessions.busy;
   const thread = (s) => agyThread(s, active(s.id));
@@ -104,7 +115,7 @@ export function createAgyAdapter({
     broadcast: emit,
   });
   const occupancy = (id) => ({
-    active: sessions.active.has(id),
+    active: sessions.active.has(id) || sessions.native.busy(id),
     pending:
       sessions.pending.has(id) &&
       sessions.pending.get(id) !== sessions.active.get(id)?.turn.id,
@@ -160,18 +171,10 @@ export function createAgyAdapter({
       [s.nativeId, s.previousNativeId],
       { refresh: false },
     );
-    const tasks = Object.values(state.tasks).filter(
-      ({ parentId }) => parentId === id,
-    );
     return allTurns.map((turn, index) => ({
       ...turn,
       turnNumber: index + 1,
-      items: [
-        ...visibleAgyItems(turn.items),
-        ...tasks
-          .filter(({ parentTurnId }) => parentTurnId === turn.id)
-          .map(execution.project),
-      ],
+      items: visibleAgyItems(turn.items),
     }));
   }
   async function create(params) {
@@ -206,7 +209,7 @@ export function createAgyAdapter({
       cwd: s.cwd,
       model: s.model,
       reasoningEffort: s.effort,
-      collaborationMode: { mode: "default" },
+      collaborationMode: { mode: s.mode || "default" },
     };
   }
 
@@ -227,19 +230,20 @@ export function createAgyAdapter({
       undoing: files.undoing.has(s.id),
       active: active(s.id),
     });
-    if (p.collaborationMode?.mode === "plan")
-      throw new Error("agy 使用秘书模式");
-    if (p.delegateTo && !backend.delegates[p.delegateTo]?.enabled)
-      throw new Error("所选委派执行端已停用");
+
     if (
       "expectedLastTurnId" in p &&
       (active(s.id) || (s.turns.at(-1)?.id ?? null) !== p.expectedLastTurnId)
     )
       throw new Error("对话已有新消息或输入正在发送，请重新打开对话后编辑");
+    if (sessions.native.busy(s.id) && !sessions.active.has(s.id))
+      throw new Error(
+        "Antigravity 正在处理原生后台通知或同步执行状态，请稍后发送",
+      );
     const options = {
       model: p.model,
       effort: p.effort,
-      delegateTo: p.delegateTo,
+      mode: p.collaborationMode?.mode,
       userInput: true,
       nativeCommand: p.nativeCommand,
     };
@@ -257,13 +261,6 @@ export function createAgyAdapter({
     }
     const item = { id: randomUUID(), type: "userMessage", content: input };
     if (!inputs.length) throw new Error("请填写消息");
-    if (p.delegateTo)
-      inputs.push({
-        type: "text",
-        text: renderPrompt(workflow("secretarySelection"), {
-          target: p.delegateTo,
-        }),
-      });
     if (method === "turn/steer")
       return sessions.steer(s, p.expectedTurnId, item, options, inputs);
     const id = randomUUID();
@@ -321,17 +318,12 @@ export function createAgyAdapter({
 
   async function request(method, p) {
     if (isDelegationThread(p.threadId)) {
-      if (delegationBackgroundMethods.has(method))
-        return execution.backgroundTasks.request(method, p);
-      if (agyHistoryMethods.has(method) || method === "lan/agents/messages")
-        return execution.history(method, p);
-      throw new Error("委派对话只支持读取历史");
+      throw new Error("Antigravity 使用原生代理执行");
     }
     const handler = offline.get(method) || online.get(method);
     if (handler) return handler(p);
-    if (method === "thread/backgroundTasks/list" && p.includeRelated === true)
-      return execution.backgroundTasks.list(p.threadId);
-    if (background.has(method)) return background.get(method)(p);
+    if (goals.handlers.has(method)) return goals.handlers.get(method)(p);
+    if (backgroundTasks.has(method)) return backgroundTasks.get(method)(p);
     if (plugins.has(method)) return plugins.get(method)(p);
     if (method === "model/list") {
       const { models, catalogue } = await sessions.catalogue();
@@ -341,11 +333,10 @@ export function createAgyAdapter({
       const { model, effort, catalogue } = await sessions.catalogue();
       return { config: { model, model_reasoning_effort: effort }, catalogue };
     }
-    if (method === "account/read")
-      return { account: { type: "agy", usageSupported: true } };
+    if (method === "account/read") return account.read(p);
     if (method === "account/rateLimits/read") {
       if (!ready) throw new Error(error || "agy ACP 尚未就绪");
-      return quota.read();
+      return account.quota.read();
     }
     if (method === "skills/list") return skills(p);
     if (method === "thread/list") {
@@ -403,16 +394,13 @@ export function createAgyAdapter({
       });
       if (s.archived) throw new Error("请恢复归档后再整理上下文");
       if (!s.nativeId) throw new Error("请先完成一轮对话再整理上下文");
-      assertDelegatesIdle(data, s.id);
       if (
-        Object.values(data.notices).some(
-          (notice) =>
-            notice.parentId === s.id &&
-            ["queued", "submitting"].includes(notice.status) &&
-            currentResultNotice(data, notice),
+        s.nativeExecution?.status === "syncing" ||
+        Object.values(s.nativeTasks || {}).some((t) =>
+          ["running", "starting", "unknown"].includes(t.status),
         )
       )
-        throw new Error("请等待此对话的委派结果回投完成");
+        throw new Error("请先等待原生任务与执行状态同步结束");
       const { compaction, completion } = sessions.compact(s);
       completion.finally(execution.wake);
       return { compaction };
@@ -421,19 +409,14 @@ export function createAgyAdapter({
       sessions.interrupt(s.id);
       return {};
     }
-    if (method === "lan/agy/respond") {
-      const target = resourceTarget(p.requestId, "agy");
-      if (target.backendId !== "agy") throw new Error("审批请求后端不匹配");
-      return execution.respond({ ...p, id: target.nativeId });
-    }
-    if (method === "lan/agy/delegation/cancel")
-      return execution.cancel(s.id, p.taskId);
     throw new Error("agy 不支持此操作：" + method);
   }
 
   return {
     request,
+    flush: () => store.change(() => {}),
     execution,
+    goalRuntime,
     conversationManager: createAgyConversationDelivery({
       store,
       sessions,
@@ -444,7 +427,10 @@ export function createAgyAdapter({
         await sessions.connect(backend.executable);
         await nativeHistory.recover();
         await store.change((data) => {
-          for (const session of Object.values(data.sessions))
+          for (const session of Object.values(data.sessions)) {
+            for (const task of Object.values(session.nativeTasks || {}))
+              if (["running", "starting"].includes(task.status))
+                task.status = "unknown";
             for (const turn of session.turns) {
               if (turn.status !== "inProgress") continue;
               turn.status = "interrupted";
@@ -453,8 +439,11 @@ export function createAgyAdapter({
                 turn.compaction.completedAt = nowSeconds();
               }
             }
+          }
         });
+        await goals.recover();
         ready = true;
+        await goalRuntime.recover();
         execution.wake();
       } catch (e) {
         error = e.message;
@@ -466,17 +455,19 @@ export function createAgyAdapter({
     },
     async state() {
       const { questions, pending } = await execution.snapshot();
+      const { sessions: records } = await store.read();
       return {
         method: "lan/state",
         params: {
           ready,
           error,
-          capabilities: sessions.capabilities(),
+          acp: sessions.identities(),
+          acpVersion: sessions.startupVersion(),
+          internalCommands: [...sessions.rewriting],
+          capabilities: { ...agyCapabilities, ...sessions.capabilities() },
           questions,
           delegationTasks: pending,
-          activeTurns: Object.fromEntries(
-            [...sessions.active].map(([id, { turn }]) => [id, turn.id]),
-          ),
+          ...projectNativeExecutionState(records, sessions.active),
           queuedInputs: Object.fromEntries(
             [...sessions.pending].filter(
               ([id, turnId]) => sessions.active.get(id)?.turn.id !== turnId,
@@ -487,10 +478,11 @@ export function createAgyAdapter({
         },
       };
     },
-    close() {
-      quota.close();
+    async close() {
+      account.close();
       history.close();
       execution.close();
+      await goalRuntime.close();
       sessions.close();
       return store.close?.();
     },

@@ -1,17 +1,11 @@
 import { conversationToolName } from "../../conversation-manager/names.mjs";
-import { readPromptSections } from "../../prompts.mjs";
 import { createInterface } from "node:readline";
-import {
-  delegationStepTool,
-  peerConversationTools,
-  delegationStepToolName,
-} from "../../conversation-manager/tools.mjs";
+import { peerConversationTools } from "../../conversation-manager/tools.mjs";
 import { conversationCollaborationInstructions } from "../../conversation-manager/instructions.mjs";
 import { agyConversationServerName } from "./conversation-delivery.mjs";
 import { connectIpc } from "./worker-ipc.mjs";
 import { archivedToolOutput } from "./archived-tool-output.mjs";
-
-const descriptions = readPromptSections("delegation/workflow.md");
+import { agyGoalTools } from "./goal-tools.mjs";
 
 const [socket, token] = process.argv.slice(2);
 const connection = await connectIpc(socket);
@@ -22,47 +16,13 @@ function reply(packet, written) {
   );
 }
 function tool(backend) {
+  const goal = agyGoalTools.find((t) => t.name === backend);
+  if (goal) return { ...goal, _meta: { "antigravity/alwaysLoad": true } };
   const peer = peerConversationTools.find(({ name }) => name === backend);
   if (peer) return { ...peer, _meta: { "antigravity/alwaysLoad": true } };
-  if (backend === delegationStepToolName)
-    return { ...delegationStepTool, _meta: { "antigravity/alwaysLoad": true } };
   if (backend === archivedToolOutput.name)
     return { ...archivedToolOutput, _meta: { "antigravity/alwaysLoad": true } };
-  return {
-    name: "ask_" + backend,
-    description: descriptions(backend),
-    inputSchema: {
-      type: "object",
-      required: ["request", "request_id"],
-      additionalProperties: false,
-      properties: {
-        request: {
-          type: "string",
-          description: descriptions("request"),
-        },
-        taskSummary: {
-          type: "string",
-          minLength: 1,
-          maxLength: 80,
-          description: descriptions("taskSummary"),
-        },
-        request_id: {
-          type: "string",
-          description: descriptions("requestId"),
-        },
-        task_id: {
-          type: "string",
-          description: descriptions("taskId"),
-        },
-        scope: {
-          type: "string",
-          enum: ["research", "implementation"],
-          description: descriptions("scope"),
-        },
-      },
-    },
-    _meta: { "antigravity/alwaysLoad": true },
-  };
+  throw new Error("未知 AGY MCP 工具：" + backend);
 }
 createInterface({ input: process.stdin })
   .on("line", async (line) => {

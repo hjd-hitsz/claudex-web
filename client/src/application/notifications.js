@@ -71,7 +71,9 @@ export function createNotifications({
       pending.get(threadId) === candidate &&
       get().auth?.authenticated &&
       get().auth.username === username &&
-      !get().active[threadId] &&
+      (!get().active[threadId] ||
+        get().active[threadId] === turn.id ||
+        get().active[threadId].startsWith("native-sync:")) &&
       browser.status().enabled &&
       browser.status().permission === "granted";
     const reportFailure = (error) => {
@@ -173,7 +175,9 @@ export function createNotifications({
         if (
           !auth?.authenticated ||
           auth.username !== candidate.username ||
-          active[threadId]
+          (active[threadId] &&
+            active[threadId] !== candidate.turnId &&
+            !active[threadId].startsWith("native-sync:"))
         )
           discard(threadId);
       scheduleOpen();

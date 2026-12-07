@@ -26,6 +26,7 @@ export function createEvents({
   updateAgyCatalogue,
   loadSkills,
 }) {
+  const consumedCompletions = new Set();
   function closeTerminal(processId) {
     const terminal = get().terminals[processId];
     if (!terminal) return;
@@ -226,7 +227,21 @@ export function createEvents({
       set({ active: { ...get().active, [p.threadId]: p.turn.id } });
     }
     if (method === "turn/completed") {
+      const completionKey = JSON.stringify([
+        get().auth?.username,
+        p.threadId,
+        p.turn.id,
+        p.turn.status,
+      ]);
       const observedTurn = get().active[p.threadId] === p.turn.id;
+      const { backendId } = resourceTarget(p.threadId);
+      const nativeCompletion =
+        backendId === "agy" ||
+        get().backends?.some((b) => b.id === backendId && b.type === "agy");
+      const firstCompletion =
+        !consumedCompletions.has(completionKey) &&
+        (observedTurn || nativeCompletion);
+      if (firstCompletion) consumedCompletions.add(completionKey);
       account.refreshUsage();
       const entry = get().compactions[p.threadId];
       if (isCompacting(entry) && entry.turnId === p.turn.id)
@@ -259,7 +274,7 @@ export function createEvents({
       if (active[p.threadId] === p.turn.id) delete active[p.threadId];
       const unreadCompletions = { ...get().unreadCompletions };
       if (
-        observedTurn &&
+        firstCompletion &&
         p.turn.status === "completed" &&
         !(
           records.readingThreadId === p.threadId &&
@@ -272,7 +287,7 @@ export function createEvents({
         active,
         unreadCompletions,
       });
-      if (observedTurn && !isCompacting(entry))
+      if (firstCompletion && !isCompacting(entry))
         notifications?.completed(p.threadId, p.turn);
       if (get().current?.id === p.threadId) {
         if (p.turn.status === "interrupted") notice("任务已停止");

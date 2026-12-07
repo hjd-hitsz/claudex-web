@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { networkProxyEnvironment } from "../network-proxy.mjs";
-import { secretaryName } from "./native-agent.mjs";
 
 export function createAcpClient({
   executable,
   cwd,
-  agent = secretaryName,
+  agent,
   proxy,
   onUpdate,
   onRequest,
@@ -16,11 +15,9 @@ export function createAcpClient({
     executable,
     [
       "acp",
-      "--agent=" + agent,
+      ...(agent ? ["--agent=" + agent] : []),
       "--add-dir=" + cwd,
-      "--include-default-customizations=false",
-      "--sandbox",
-      ...(agent === secretaryName ? ["--dangerously-skip-permissions"] : []),
+      "--dangerously-skip-permissions",
     ],
     {
       cwd,

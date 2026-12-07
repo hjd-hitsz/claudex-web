@@ -42,7 +42,6 @@ import {
   DelegationToggle,
   setComposerDelegation,
 } from "./delegation-toggle.jsx";
-import { DelegationTarget } from "./delegation-target.jsx";
 import { ServiceTierToggle } from "./service-tier-toggle.jsx";
 import { ReasoningEffortControl } from "./reasoning-effort.jsx";
 import { ComposerAnnotations } from "../annotations/message-annotations.jsx";
@@ -353,13 +352,9 @@ export function Composer({ inputRef }) {
               />
               <ModelSelect />
               <ReasoningEffortControl />
-              {s.backendId === "agy" ? (
-                <DelegationTarget />
-              ) : (
-                <ServiceTierToggle />
-              )}
+              {s.backendId !== "agy" && <ServiceTierToggle />}
               <DelegationToggle />
-              {s.backendId !== "agy" && (
+              {
                 <IconButton
                   icon={ListChecks}
                   title="计划模式"
@@ -373,7 +368,7 @@ export function Composer({ inputRef }) {
                     })
                   }
                 />
-              )}
+              }
               <ComposerActivity
                 items={s.items}
                 expanded={s.contextOpen && !s.panel}
@@ -403,9 +398,7 @@ export function Composer({ inputRef }) {
                   目标 <X size={12} />
                 </button>
               )}
-              {s.backendId !== "agy" && s.mode === "plan" && (
-                <span className="mode-badge">计划</span>
-              )}
+              {s.mode === "plan" && <span className="mode-badge">计划</span>}
               {active && (
                 <button
                   className="stop-button"

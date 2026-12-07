@@ -12,7 +12,6 @@ import {
   filePresentation,
 } from "../../../../../shared/file-types.mjs";
 import { acpContent } from "../acp-events.mjs";
-import { embedBinaryResource } from "./binary-resource.mjs";
 import { selectedSkill } from "./project-skills.mjs";
 
 function resource(path, mimeType, text) {
@@ -36,15 +35,31 @@ async function attachment(part, configDir) {
     )
       throw new Error("Invalid attachment path");
     const bytes = await readFile(path);
-    const text = decodeTextFile(bytes);
+    const presentation = filePresentation(path);
+    const decoded = decodeTextFile(bytes);
     const mimeType =
       (typeof part.mimeType === "string" &&
         /^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(part.mimeType) &&
         part.mimeType) ||
-      filePresentation(path)?.mime ||
-      (text === null ? "application/octet-stream" : "text/plain");
+      presentation?.mime ||
+      (decoded === null ? "application/octet-stream" : "text/plain");
+    const text =
+      presentation ||
+      !/^(text\/|application\/(json|xml|javascript|x-yaml)(;|$))/.test(mimeType)
+        ? null
+        : decoded;
     return text === null
-      ? resource(path, "text/plain", embedBinaryResource(mimeType, bytes))
+      ? {
+          type: "text",
+          text: JSON.stringify({
+            attachment: {
+              path,
+              name: part.name || path.split(sep).at(-1),
+              mimeType,
+              size: bytes.length,
+            },
+          }),
+        }
       : resource(path, mimeType, text);
   } catch (error) {
     throw new Error(`无法读取附件「${part.name || part.path}」，请重新添加`, {
@@ -61,12 +76,15 @@ export async function agyPromptBlocks(input, { cwd, configDir, capabilities }) {
       blocks.push(...acpContent([part]));
       continue;
     }
-    if (!capabilities?.embeddedContext)
-      throw new Error("当前 Antigravity ACP 连接不支持内嵌文件和技能");
     if (part.type === "file") {
-      blocks.push(await attachment(part, configDir));
+      const block = await attachment(part, configDir);
+      if (block.type === "resource" && !capabilities?.embeddedContext)
+        throw new Error("当前 Antigravity ACP 连接不支持内嵌文件和技能");
+      blocks.push(block);
       continue;
     }
+    if (!capabilities?.embeddedContext)
+      throw new Error("当前 Antigravity ACP 连接不支持内嵌文件和技能");
     if (skills.has(part.path)) continue;
     const skill = await selectedSkill(part, cwd);
     skills.add(skill.path);

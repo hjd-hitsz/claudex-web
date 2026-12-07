@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -65,7 +65,7 @@ test("the new-chat catalogue waits for a command update after session/new", asyn
   ]);
 });
 
-test("agy sends actual attachment bytes and explicit project skill content in ACP resources", async (t) => {
+test("agy sends text resources, binary paths and explicit project skills", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "agy-composer-unit-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const cwd = join(root, "project");
@@ -124,11 +124,17 @@ test("agy sends actual attachment bytes and explicit project skill content in AC
       text: body,
     },
   });
-  assert.equal(blocks[2].type, "resource");
-  assert.match(
-    blocks[2].resource.text,
-    /application\/octet-stream[\s\S]*ACr\//,
-  );
+  assert.deepEqual(blocks[2], {
+    type: "text",
+    text: JSON.stringify({
+      attachment: {
+        path: binaryPath,
+        name: "样本.bin",
+        mimeType: "application/octet-stream",
+        size: 3,
+      },
+    }),
+  });
   assert.deepEqual(blocks[3], {
     type: "image",
     mimeType: "image/png",
@@ -145,6 +151,59 @@ test("agy sends actual attachment bytes and explicit project skill content in AC
     agyPromptBlocks([{ ...file, path: skillPath }], options),
     /无法读取附件/,
   );
+  const escape = join(attachmentDir, "escape.pdf");
+  await symlink(skillPath, escape);
+  for (const path of [
+    escape,
+    attachmentDir,
+    join(root, "attachments-other", "a.pdf"),
+    join(
+      attachmentDir,
+      "..",
+      "..",
+      "project",
+      ".agents",
+      "skills",
+      "project-proof",
+      "SKILL.md",
+    ),
+  ])
+    await assert.rejects(
+      agyPromptBlocks([{ ...file, path }], options),
+      /无法读取附件/,
+    );
+  for (const [name, mimeType] of [
+    ["fixture.pdf", "application/pdf"],
+    [
+      "fixture.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ],
+    [
+      "fixture.pptx",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+    [
+      "fixture.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ],
+    ["fixture.bin", "application/octet-stream"],
+  ]) {
+    const path = join(attachmentDir, name);
+    const bytes = Buffer.from([0, 255, 1, 2, 3, 128]);
+    await writeFile(path, bytes);
+    const [block] = await agyPromptBlocks(
+      [{ type: "file", path, name, mimeType }],
+      options,
+    );
+    assert.deepEqual(JSON.parse(block.text).attachment, {
+      path,
+      name,
+      mimeType,
+      size: bytes.length,
+    });
+    assert(!block.text.includes(bytes.toString("base64")));
+    assert(!block.text.includes("read_file"));
+  }
   await rm(skillPath);
   await assert.rejects(
     agyPromptBlocks([selected], options),

@@ -191,7 +191,7 @@ test(
 );
 
 test(
-  "agy MCP initialize publishes canonical name and accepts old client prefixes through the same IPC path",
+  "agy MCP publishes conversation communication and omits delegation tools",
   { timeout: 10000 },
   async (t) => {
     const directory = await root(t);
@@ -203,10 +203,8 @@ test(
       socket.once("close", () => sockets.delete(socket));
       receiveIpc(socket, ({ id, method, params }) => {
         let result = {};
-        if (method === "mcp/list")
-          result = ["codex", "claude", "read_delegation_step", "thread_chat"];
-        if (method === "mcp/call")
-          result = accept(params.tool, params.input, "codex");
+        if (method === "mcp/list") result = ["thread_chat"];
+        if (method === "mcp/call") result = { name: params.tool };
         sendIpc(socket, { id, result });
       });
     });
@@ -226,22 +224,18 @@ test(
     });
     assert.equal(initialized.serverInfo.name, conversationServerName);
     const list = await rpc("tools/list");
-    assert(list.tools.some(({ name }) => name === "ask_codex"));
+    assert.deepEqual(
+      list.tools.map((t) => t.name),
+      ["thread_chat"],
+    );
     for (const name of legacyConversationServerNames)
       assert(!JSON.stringify({ initialized, list }).includes(name));
-    let result;
-    for (const name of [
-      "ask_codex",
-      ...legacyConversationServerNames.map((name) => `mcp__${name}__ask_codex`),
-      "mcp_claudex_delegation_ask_codex",
-    ]) {
-      const value = await rpc("tools/call", { name, arguments: input });
-      assert.equal(value.isError, undefined);
-      result ??= value;
-      assert.deepEqual(value, result);
-    }
-    assert.equal(Object.keys(data.tasks).length, 1);
-    assert(names.every((name) => name === "ask_codex"));
+    const result = await rpc("tools/call", {
+      name: "thread_chat",
+      arguments: {},
+    });
+    assert.equal(result.isError, undefined);
+    assert.equal(Object.keys(data.tasks).length, 0);
   },
 );
 

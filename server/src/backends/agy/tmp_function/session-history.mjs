@@ -12,7 +12,7 @@ import {
 import { visibleAgyItems } from "../acp-messages.mjs";
 import { nowSeconds } from "../session-store.mjs";
 
-const workflow = readPromptSections("delegation/workflow.md");
+const workflow = readPromptSections("backends/agy.md");
 const summarize = (value, limit = 4000) => {
   if (value == null) return undefined;
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -108,7 +108,7 @@ export function agyHistoryPrompt(session) {
   return {
     type: "text",
     text:
-      renderPrompt(workflow("secretaryHistoryReplay"), {
+      renderPrompt(workflow("historyReplay"), {
         history: JSON.stringify(history).replaceAll("<", "\\u003c"),
       }) + "\n\n",
   };

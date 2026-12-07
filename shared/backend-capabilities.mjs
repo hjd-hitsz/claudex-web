@@ -33,6 +33,8 @@ export const claudeCapabilities = Object.freeze({
 });
 
 export const agyCapabilities = Object.freeze({
+  account: true,
+  goal: true,
   compact: true,
   inputMode: "steer",
   questions: true,
@@ -42,7 +44,6 @@ export const agyCapabilities = Object.freeze({
   skills: true,
   mcp: true,
   fileUndo: true,
-  delegation: true,
   backgroundTerminals: true,
   plugins: true,
 });

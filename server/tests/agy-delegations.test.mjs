@@ -13,6 +13,7 @@ import {
   queueNotice,
 } from "../src/backends/delegation/delegation-store.mjs";
 import {
+  validateDelegationSettings,
   buildDelegationSelection,
   resolveSourcePrompt,
 } from "../src/backends/delegation/settings.mjs";
@@ -658,16 +659,15 @@ test("可选后端缺省关闭，scope 和本机差异独立校验", () => {
   const config = { configDir: "/fixture/path" };
   assert.equal(validateAgyBackend({}, config).enabled, false);
   assert.equal(
-    validateAgyBackend({ delegates: { codex: { enabled: true } } }, config)
+    validateDelegationSettings({ delegates: { codex: { enabled: true } } })
       .delegates.codex.enabled,
     true,
   );
   assert.throws(
     () =>
-      validateAgyBackend(
-        { delegates: { codex: { model: "one", providerId: "other" } } },
-        config,
-      ),
+      validateDelegationSettings({
+        delegates: { codex: { model: "one", providerId: "other" } },
+      }),
     /选择/,
   );
   const changes = acpFileChanges(
@@ -696,16 +696,26 @@ test("可选后端缺省关闭，scope 和本机差异独立校验", () => {
 
 test("原生额度窗口、重置和绝对余额映射到共用账户组件", () => {
   const { rateLimits } = projectAgyQuota({
-    quota: {
-      "3p-weekly": {
-        remaining_fraction: 0,
-        reset_time: "2026-11-26T00:00:00Z",
+    status: "SUCCESS",
+    command: {
+      data: {
+        groups: [
+          {
+            buckets: [
+              {
+                id: "3p-weekly",
+                remaining_fraction: 0,
+                reset_time: "2026-11-26T00:00:00Z",
+              },
+              { id: "gemini-5h", remaining_fraction: 0.75 },
+              { id: "gemini-weekly", remaining_fraction: 1 },
+              { id: "credits", remaining_amount: 137 },
+              { id: "hidden", remaining_fraction: 0.5, disabled: true },
+              { id: "invalid", remaining_fraction: 10 },
+            ],
+          },
+        ],
       },
-      "gemini-5h": { remaining_fraction: 0.75 },
-      "gemini-weekly": { remaining_fraction: 1 },
-      credits: { remaining_amount: 137 },
-      hidden: { remaining_fraction: 0.5, disabled: true },
-      invalid: { remaining_fraction: 10 },
     },
   });
   assert.deepEqual(
@@ -771,7 +781,7 @@ test("Antigravity 自动同意原生工具请求，优先选择允许一次", ()
 test("项目分页排除委派绑定的原生会话，保留同号的另一后端与下一页", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "agy-delegated-index-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const directory = join(root, "backends", "agy");
+  const directory = join(root, "delegation");
   await mkdir(directory, { recursive: true });
   const hide = createDelegatedThreadIndex(root);
   const page = {
@@ -846,40 +856,29 @@ test("ACP 尚未连接时仍能读取已归档会话及其待派单委派", asyn
     threadId: parent.id,
     includeTurns: true,
   });
-  const [agent, unnamed] = thread.turns[0].items;
-  assert.equal(agent.delegation.taskId, accepted.task_id);
-  assert.equal(agent.delegation.taskSummary, "核对材料引用");
-  assert.equal(agent.prompt, "核对材料");
-  assert.equal(unnamed.delegation.taskId, old.task_id);
-  assert.equal(unnamed.delegation.taskSummary, undefined);
-  assert.equal(unnamed.prompt, "检查来源");
-  assert.equal(
-    (await adapter.request("thread/read", { threadId: agent.agentThreadId }))
-      .thread.id,
-    agent.agentThreadId,
-  );
+  assert.deepEqual(thread.turns[0].items, []);
   await assert.rejects(
     adapter.request("thread/read", { threadId: "delegation/missing" }),
-    /找不到委派任务/,
+    /原生代理执行/,
   );
 });
 
-test("委派三端分别解析提示词，默认项读取已保存的角色正文", async (t) => {
+test("Codex 与 Claude 分别解析公共委派提示词，默认项读取已保存的角色正文", async (t) => {
   const configDir = await mkdtemp(
     join(tmpdir(), "claudex-delegation-prompts-"),
   );
   t.after(() => rm(configDir, { recursive: true, force: true }));
-  const settings = validateAgyBackend(
-    {
+  const settings = {
+    ...validateDelegationSettings({
       delegationPrompts: [
         { id: "codex", name: "Codex 执行端", content: "核对代码" },
         { id: "secretary", name: "Antigravity 秘书", content: "汇报交付" },
       ],
       delegates: { codex: { promptId: "codex" } },
       secretaryPromptId: "secretary",
-    },
-    { configDir },
-  );
+    }),
+    stateDir: join(configDir, "delegation"),
+  };
   const { defaultContent } = await readAgyRole(settings.stateDir);
   assert.equal(await resolveSourcePrompt(settings, "claude"), defaultContent);
   await saveAgyRole(settings.stateDir, "已保存的角色正文");
@@ -888,20 +887,18 @@ test("委派三端分别解析提示词，默认项读取已保存的角色正�
     "已保存的角色正文",
   );
   assert.equal(await resolveSourcePrompt(settings, "codex"), "核对代码");
-  assert.equal(await resolveSourcePrompt(settings, "agy"), "汇报交付");
   assert.deepEqual(buildDelegationSelection(settings, "codex"), {
     model: "",
     effort: "",
     providerId: "",
   });
   assert.equal(settings.delegationSourcePrompts.codex, "codex");
-  assert.equal(settings.delegationSourcePrompts.agy, "secretary");
+  assert.equal(settings.delegationSourcePrompts.agy, undefined);
   assert.throws(
     () =>
-      validateAgyBackend(
-        { delegationSourcePrompts: { agy: "missing" } },
-        { configDir },
-      ),
+      validateDelegationSettings({
+        delegationSourcePrompts: { codex: "missing" },
+      }),
     /委派提示词/,
   );
 });

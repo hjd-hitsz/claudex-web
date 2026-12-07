@@ -60,10 +60,20 @@ export function acpConfiguration(response) {
 export function updateAcpConfiguration(entry, response) {
   entry.options = response.configOptions || entry.options;
   entry.modelState = response.models || entry.modelState;
+  entry.modes = response.modes || entry.modes;
+  if (response.currentModeId && entry.modes)
+    entry.modes.currentModeId = response.currentModeId;
   entry.config = acpConfiguration({
     configOptions: entry.options,
     models: entry.modelState,
   });
+  if (
+    response.currentModeId ||
+    (entry.modes?.currentModeId && !entry.config.mode)
+  )
+    entry.config.mode = {
+      currentValue: response.currentModeId || entry.modes.currentModeId,
+    };
 }
 export async function applyAcpSelection(entry, input, session) {
   const previous = entry.config;
@@ -77,11 +87,8 @@ export async function applyAcpSelection(entry, input, session) {
         value,
       }),
     );
-  const modeValue = mode?.options?.some(({ value }) => value === "accept-edits")
-    ? "accept-edits"
-    : mode?.currentValue === "plan"
-      ? "default"
-      : undefined;
+  const modeValue =
+    (input.mode ?? session.mode) === "plan" ? "plan" : "default";
   const model = input.model || session.model;
   const selectedEffort =
     input.effort || (model === session.model ? session.effort : "");
@@ -109,8 +116,17 @@ export async function applyAcpSelection(entry, input, session) {
           `Antigravity 未应用推理档位「${selectedEffort}」，请重新选择档位后发送`,
         );
     }
-    if (!input.preserveMode && modeValue && mode.currentValue !== modeValue)
-      await setOption(mode.id, modeValue);
+    if (
+      !input.preserveMode &&
+      (mode || input.mode || session.mode) &&
+      mode?.currentValue !== modeValue
+    ) {
+      await entry.client.call("session/set_mode", {
+        sessionId: entry.nativeId,
+        modeId: modeValue,
+      });
+      entry.config.mode = { ...entry.config.mode, currentValue: modeValue };
+    }
   } catch (error) {
     try {
       if (modelAttempted) {

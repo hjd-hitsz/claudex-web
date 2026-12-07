@@ -53,6 +53,14 @@ export function createAgyModelCatalogue({ read, publish }) {
 
   return {
     get: () => (cached ? Promise.resolve(cached) : refresh()),
+    restore(value) {
+      cached = {
+        ...value,
+        catalogue: { status: value.models.length ? "ready" : "empty" },
+      };
+      timer = setTimeout(() => refresh().catch(() => {}), refreshInterval);
+      timer.unref?.();
+    },
     close() {
       closed = true;
       clearTimeout(timer);

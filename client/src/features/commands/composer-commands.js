@@ -102,10 +102,7 @@ export function parseComposerCommand(text, native = []) {
 }
 
 export function commandAvailable(command, state) {
-  if (
-    state.backendId === "agy" &&
-    ["plan", "goal", "review"].includes(command.id)
-  )
+  if (state.backendId === "agy" && ["goal", "review"].includes(command.id))
     return false;
   return (
     (!command.current || !!state.current) &&

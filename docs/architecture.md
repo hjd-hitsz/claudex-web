@@ -18,7 +18,7 @@ flowchart LR
   Worker <--> SDK[Claude Agent SDK]
   Router <-->|本机 IPC| Agy[agy 独立服务]
   Agy <-->|ACP| Antigravity[Antigravity CLI]
-  Agy -->|委派| Router
+  Web -.->|部署目标核对与请求交接| Agy
 ```
 
 网页关闭或桥接重启时，原生模型任务继续由所属运行时持有。Exchange 服务和 Claude 执行服务独立于桥接进程；Codex 后台终端扩展的任务服务负责后台结果投递。本地翻译在独立子进程中执行 CPU 推理。
@@ -27,9 +27,10 @@ flowchart LR
 
 - `client/src/app` 组装应用外壳与路由，`features` 组织业务界面并通过参数取得外壳操作，`ui` 提供基础控件。`main.jsx` 只挂载，`store.js` 连接 React 订阅与应用动作。
 - 前端核心依赖方向为 `application → infrastructure → domain → shared`，应用层也可直接使用领域规则。`application` 管理用例与请求生命周期，`infrastructure` 访问 RPC 和浏览器存储，`domain` 维护纯规则。核心三层保持与 React 无关；`ui` 只依赖本层与领域层。
-- `server/src/server.mjs` 与 `application.mjs` 组装服务。`http` 处理 HTTP，`bridge` 维护公共网页操作，`backends/manager.mjs` 路由固定的执行后端和可选秘书后端，`workspace` 提供主机文件和网页交互终端。
+- `server/src/server.mjs` 与 `application.mjs` 组装服务。`http` 处理 HTTP，`bridge` 维护公共网页操作，`backends/manager.mjs` 路由固定的执行后端和可选 Antigravity 后端，`workspace` 提供主机文件和网页交互终端。
+- `server/src/updates` 维护持久部署目标、AGY 独立交接与组件验收；Web 持有协调生命周期，目标与运行状态按配置目录隔离，详见[更新协调契约](architecture/exchange.md#部署目标与执行服务更新)。
 - `server/src/exchange` 的独立服务承载统一受理、四维账本、调度租约和交付核对，组装后端适配器。Web、后台终端和 MCP 作为客户端；`server/src/conversation-manager` 提供目录、入口映射和兼容视图。统一执行驱动持有 ExecutionWork，适配器提供原生协议、历史、消费回执及结果事实。
-- HTTP 与公共桥接通过参数取得所需服务和状态；`backends/codex` 与 `backends/claude` 分别管理自己的原生传输、订阅与执行。公共桥接保持与具体后端解耦，两个原生适配器保持独立。
+- HTTP 与公共桥接通过参数取得所需服务和状态；`backends/codex`、`backends/claude` 与 `backends/agy` 分别管理原生传输、订阅与执行。公共桥接保持与具体后端解耦，三个适配器各自持有协议与原生能力。
 - `shared` 提供跨端纯逻辑，只依赖本层；前后端通过协议协作。`packages/background-terminal` 与 `packages/translation-engine` 各自只依赖本子项目及外部包。
 
 源码依赖图保持无环。新增职责沿上述边界放置；跨组件状态变更由应用控制器协调，状态和服务通过显式参数注入。
@@ -37,6 +38,8 @@ flowchart LR
 ## 状态与生命周期
 
 原生后端保存对话、轮次和工具历史，是恢复执行结果的事实来源。桥接只持有网页连接及网页专用状态，原生会话和后台任务由所属适配器及运行时管理。网页交互终端的进程与缓冲区归主机工作区服务。
+
+Antigravity 使用原生普通代理、命令与子代理，Worker 将原生后台事实投影到共用任务面板，并在 Exchange 中持久保存网页目标与逐调用计量。身份和额度经原生只读入口独立采集；二进制附件传递受控原件路径，由原生工具读取。具体契约与验收边界见[原生后端](architecture/backends.md#42-antigravity-原生后端与双向委派)。Codex↔Claude 的秘书与委派配置独立于 Antigravity。
 
 Exchange 服务持久保存 Task、Exchange、交付意图、策略快照及独立的交付、执行、交互和证据事实。Web 退出只释放连接，服务继续执行与回投；服务重启从耐久意图向所属运行时核对回执。旧账本保留为只读迁移来源，新交付只由服务调度。
 
@@ -62,7 +65,7 @@ Exchange 服务持久保存 Task、Exchange、交付意图、策略快照及独�
   - [侧栏与会话状态](architecture/behavior.md#1-侧栏导航会话列表与状态指示)、[草稿](architecture/behavior.md#2-草稿生命周期与跨后端共享)、[计划](deployment.md#计划与执行)及[目标交互回归](development.md#目标交互回归)。
   - [后台任务与终端](architecture/behavior.md#4-后台任务概览与交互终端-pty)、[外观与恢复](architecture/behavior.md#6-系统外观尺寸调节与异常恢复)。
 - **原生后端**：[多后端架构契约与实施规范](architecture/backends.md)，包含适配器职责、执行生命周期与协议差异；[回归审查](architecture/backend-regressions.md)保留兼容基线与验证依据。
-  - [秘书会话与委派](architecture/backends.md#42-antigravity-秘书后端与委派全链路)维护秘书会话、后台任务和原生审批的契约。
+  - [秘书会话与委派](architecture/backends.md#42-antigravity-原生后端与双向委派)维护原生执行、生命周期和 Codex↔Claude 委派契约。
   - [统一 Exchange 模型与持久服务](architecture/exchange.md)定义统一原语、四维事实、策略交集和单一写权边界。
   - [通用会话管理器](architecture/backends.md#3-通用会话管理器-conversation-manager)维护活跃会话发现、会话间通信与投递恢复契约。
   - [命令覆盖](cli-command-coverage.md)维护快捷命令及原生扩展；[Codex 后台终端](background-tasks.md)维护独立任务扩展；[翻译引擎](../packages/translation-engine/README.md)维护独立翻译子项目。

@@ -1,4 +1,3 @@
-import { selectedDelegate } from "../domain/delegation.js";
 import { readAttachment, attachmentInputs } from "./attachments.js";
 import {
   checkEditReferenceTargets,
@@ -191,7 +190,6 @@ export function createMessages({
       const params = {
         threadId: thread.id,
         ...(submission.backendId === "agy" && {
-          delegateTo: selectedDelegate(submission),
           nativeCommand,
         }),
         ...(agy &&
@@ -205,10 +203,7 @@ export function createMessages({
           submission.models.find((m) => m.model === submission.model),
         ),
         collaborationMode: {
-          mode:
-            implementation || submission.backendId === "agy"
-              ? "default"
-              : submission.mode,
+          mode: implementation ? "default" : submission.mode,
           settings: {
             model: submission.model,
             reasoning_effort: submission.effort || null,

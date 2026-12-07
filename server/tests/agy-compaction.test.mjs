@@ -1,3 +1,4 @@
+import { assertHistoryIdle } from "../src/backends/agy/tmp_function/native-history-actions.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
@@ -190,70 +191,64 @@ test("自动整理跟踪读取失败时保留原因，不增加整理次数", ()
   assert.deepEqual(activity.turn.items, []);
 });
 
-test("agy 整理拒绝进行中的委派和未结算的当前结果回投", async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), "agy-compact-delegation-"));
-  const executable = join(directory, "agy");
-  const cli = new URL(
-    "../../tests/helpers/agy-fixture-cli.mjs",
-    import.meta.url,
-  );
-  await writeFile(
-    executable,
-    `#!${process.execPath}\nimport(${JSON.stringify(cli.href)});\n`,
-    { mode: 0o700 },
-  );
-  const store = createAgyStore(directory, {
-    ledgerPath: join(directory, "conversation-manager", "exchange.sqlite"),
-    backend: { stateDir: directory, executable },
-  });
-  const parent = {
-    id: "secretary",
-    cwd: directory,
-    nativeId: "original-native",
-    turns: [{ id: "turn", status: "completed", items: [] }],
+test("agy 整理与历史维护等待原生任务和执行同步结束", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "agy-native-compact-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const session = {
+    id: "native",
+    turns: [],
+    nativeTasks: { task: { status: "running" } },
   };
-  const taskId = await store.change((data) => {
-    data.sessions[parent.id] = parent;
-    const { task_id: id } = acceptDelegation(data, {
-      parent,
-      turn: parent.turns[0],
-      target: "codex",
-      snapshot: {},
-      input: { request: "核对隔离材料", request_id: "fixture" },
-    });
-    data.tasks[id].status = "running";
-    return id;
-  });
-  const events = [];
-  const adapter = createAgyAdapter({
-    backend: { stateDir: directory, executable },
-    config: { configDir: directory, upstreamUrl: "ws://127.0.0.1:8765" },
-    emit: (event) => events.push(event),
-  });
-  t.after(async () => {
-    adapter.close();
-    await store.close?.();
-    await rm(directory, { recursive: true, force: true });
-  });
-  await adapter.connect();
-  // 挂起执行端调度，以逐个核对 API 读取到的持久状态。
-  adapter.execution.close();
-  assert.equal((await adapter.state()).params.ready, true);
-  const compact = () =>
-    adapter.request("thread/compact/start", { threadId: parent.id });
-  await assert.rejects(compact(), /请先等待或停止此对话的委派任务/);
+  assert.throws(
+    () =>
+      assertHistoryIdle(
+        "thread/delete",
+        session,
+        { tasks: {}, notices: {} },
+        {},
+      ),
+    /原生任务/,
+  );
+  session.nativeTasks.task.status = "completed";
+  session.nativeExecution = { status: "syncing" };
+  assert.throws(
+    () =>
+      assertHistoryIdle(
+        "thread/archive",
+        session,
+        { tasks: {}, notices: {} },
+        {},
+      ),
+    /原生任务/,
+  );
+  session.nativeExecution.status = "ready";
+  assert.doesNotThrow(() =>
+    assertHistoryIdle("thread/delete", session, { tasks: {}, notices: {} }, {}),
+  );
+});
 
-  const noticeId = await store.change((data) => {
-    finishDelegation(data, data.tasks[taskId], "completed", {
-      answer: "已结算",
-    });
-    return Object.keys(data.notices)[0];
+test("手动整理在当前原生会话提交compact命令，不启动摘要agent或创建会话", async () => {
+  const { createAgySessionCompaction } =
+    await import("../src/backends/agy/tmp_function/session-compact.mjs");
+  const calls = [],
+    entries = new Map();
+  const session = { id: "thread", nativeId: "native-existing" };
+  const compact = createAgySessionCompaction({
+    compactions: { entries },
+    prompt(s, turn, input, blocks) {
+      calls.push({ session: s, input, blocks });
+      entries.set(s.id, { status: "running" });
+      return Promise.resolve(turn);
+    },
   });
-  await assert.rejects(compact(), /请等待此对话的委派结果回投完成/);
-  await store.change((data) => {
-    data.notices[noticeId].status = "submitting";
+  const result = compact(session);
+  await result.completion;
+  assert.equal(result.compaction.status, "running");
+  assert.equal(calls[0].session, session);
+  assert.deepEqual(calls[0].input, {
+    compaction: true,
+    nativeCommand: "compact",
   });
-  await assert.rejects(compact(), /请等待此对话的委派结果回投完成/);
-  assert.deepEqual((await store.read()).sessions[parent.id], parent);
-  assert(!events.some(({ method }) => method === "lan/compaction"));
+  assert.deepEqual(calls[0].blocks, [{ type: "text", text: "/compact" }]);
+  assert.equal(session.nativeId, "native-existing");
 });
