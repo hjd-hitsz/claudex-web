@@ -26,6 +26,7 @@ export function createDelegationRuntime({
   let timer;
   let readingEventTasks;
   let stopped = false;
+  const readState = () => (store.readSnapshot ?? store.read)();
   const executor = createExecutors({
     config,
     version,
@@ -157,8 +158,7 @@ export function createDelegationRuntime({
       event.method === "thread/backgroundTerminals/updated";
     if (!threadId || !(history || request || reconcile)) return;
     // A stream of deltas shares the current disk read of the task index.
-    readingEventTasks ??= store
-      .read()
+    readingEventTasks ??= readState()
       .then(({ tasks }) => Object.values(tasks))
       .finally(() => {
         readingEventTasks = undefined;
@@ -186,11 +186,18 @@ export function createDelegationRuntime({
   async function scan() {
     timer = undefined;
     if (stopped) return;
-    const state = await store.read();
+    const state = await readState();
+    const tasks = Object.values(state.tasks);
     runner.scan(state.tasks);
-    for (const task of Object.values(state.tasks))
-      if (task.decisions) decisions.recover(task).catch(console.error);
-    if (!stopped && !timer) {
+    let hasWork = false;
+    for (const task of tasks) {
+      if (executing.has(task.status)) hasWork = true;
+      if (task.decisions) {
+        hasWork = true;
+        decisions.recover(task).catch(console.error);
+      }
+    }
+    if (!stopped && !timer && hasWork) {
       timer = setTimeout(wake, 2500);
       timer.unref();
     }
@@ -226,7 +233,7 @@ export function createDelegationRuntime({
       });
     },
     async snapshot() {
-      const { tasks } = await store.read();
+      const { tasks } = await readState();
       const records = Object.values(tasks);
       return {
         questions: records

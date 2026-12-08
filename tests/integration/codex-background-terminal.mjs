@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { authenticationFixture } from "../helpers/auth.mjs";
+import { stopExchangeFixture } from "../helpers/exchange-fixture.mjs";
 import { taskRequest } from "../../packages/background-terminal/client.mjs";
 import {
   processIdentity,
@@ -1040,6 +1041,7 @@ try {
       child.kill();
       await closed;
     }
+  await stopExchangeFixture(env.CLAUDEX_WEB_CONFIG_DIR);
   inference.closeAllConnections();
   await new Promise((resolve) => inference.close(resolve));
   await rm(directory, { recursive: true, force: true });

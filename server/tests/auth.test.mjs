@@ -16,6 +16,7 @@ import {
   fixtureTotpCode,
   httpsFetch,
 } from "../../tests/helpers/auth.mjs";
+import { stopExchangeFixture } from "../../tests/helpers/exchange-fixture.mjs";
 import { readConfig } from "../src/config.mjs";
 import { authenticateSystemUser } from "../src/system-auth.mjs";
 import { totpCode } from "../src/auth-totp.mjs";
@@ -130,6 +131,7 @@ async function appFixture(t, options) {
   t.after(async () => {
     for (const socket of sockets) socket.terminate();
     await stop();
+    await stopExchangeFixture(directory);
     for (const socket of backend.clients) socket.terminate();
     await new Promise((resolve) => backend.close(resolve));
     await rm(directory, { recursive: true, force: true });

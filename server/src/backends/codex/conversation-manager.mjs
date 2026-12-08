@@ -398,14 +398,20 @@ export function createCodexConversationManager({
       ),
     async readThread(threadId) {
       const thread = await read(threadId);
-      return thread
-        ? {
-            ...conversationIdentity(thread),
-            archived: archived(thread),
-            canAcceptDirectInput: discoverable(thread),
-            ...(!discoverable(thread) && { discoverable: false }),
-          }
-        : null;
+      if (!thread) return null;
+      const isBusy = Boolean(
+        !transport.ready ||
+        reviewingTurns.has(threadId) ||
+        busy(threadId, false) ||
+        thread.status?.type === "active",
+      );
+      return {
+        ...conversationIdentity(thread),
+        archived: archived(thread),
+        canAcceptDirectInput: discoverable(thread),
+        ...(isBusy && { busy: true, busyReason: "Codex 会话正在执行。" }),
+        ...(!discoverable(thread) && { discoverable: false }),
+      };
     },
     deliver,
     reconcile,

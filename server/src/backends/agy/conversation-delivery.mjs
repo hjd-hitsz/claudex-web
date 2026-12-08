@@ -132,7 +132,11 @@ export function createAgyConversationDelivery({ store, sessions, files }) {
     },
     async readThread(id) {
       const session = (await store.read()).sessions[id];
-      return session && !session.deleted ? describe(session) : null;
+      if (!session || session.deleted) return null;
+      return {
+        ...describe(session),
+        ...(busy(id) && { busy: true, busyReason: "agy 会话正在执行" }),
+      };
     },
     async deliver(envelope) {
       const id = envelope.to.threadId;

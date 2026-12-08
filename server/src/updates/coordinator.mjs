@@ -103,6 +103,16 @@ export function createUpdateCoordinator({
             actual.exchangeProtocol !== target.payload.protocols.exchange
           )
             throw new Error("AGY 协议与部署目标不一致");
+          const previous = status.components.agy;
+          if (
+            previous?.phase === "synced" &&
+            previous.generation === target.generation &&
+            previous.target?.integrity === target.integrity &&
+            previous.actual?.pid === actual.pid &&
+            previous.actual?.startedAt === actual.startedAt &&
+            previous.businessRead === true
+          )
+            return;
           // The gate requires a real application read through this Worker.
           await verifyAgyReads(peer);
           await save("agy", { ...base, phase: "synced", businessRead: true });

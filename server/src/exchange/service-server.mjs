@@ -182,6 +182,11 @@ const listener = createServer((socket) => {
         bridge.releaseClient(client);
       }
       clients.delete(params.clientId);
+      for (const [key, finish] of requests)
+        if (JSON.parse(key)[0] === params.clientId) {
+          finish();
+          requests.delete(key);
+        }
       return {};
     }
     if (method === "releaseUnused") {
@@ -211,16 +216,24 @@ const listener = createServer((socket) => {
       clients.set(params.clientId, client);
     }
     const { message } = params;
-    const requestKey = JSON.stringify([params.clientId, message.id]);
-    if (message.method) requests.set(requestKey, drain.enter());
+    const tracked = Boolean(message.method && message.id !== undefined);
+    const requestKey = tracked
+      ? JSON.stringify([params.clientId, message.id])
+      : null;
+    if (tracked) {
+      requests.get(requestKey)?.();
+      requests.set(requestKey, drain.enter());
+    }
     const invoke = () => bridge.receive(client, message);
     try {
       if (message.method === "lan/files/undo")
         await conversations.trackRevert(message.params?.threadId, invoke);
       else await invoke();
     } catch (error) {
-      requests.get(requestKey)?.();
-      requests.delete(requestKey);
+      if (requestKey) {
+        requests.get(requestKey)?.();
+        requests.delete(requestKey);
+      }
       throw error;
     }
     return {};

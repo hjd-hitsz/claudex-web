@@ -1,4 +1,5 @@
 import { observeNativeWork } from "./native-work.mjs";
+import { bindingId } from "./identity.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -126,7 +127,12 @@ export async function openExchangeMessageStore(
     gatewayKey,
     externalScheduler: true,
     get,
-    wake: () => engine.pump(),
+    wake: (recipient) =>
+      engine.pump(
+        recipient
+          ? bindingId(recipient.runtimeId, recipient.threadId)
+          : undefined,
+      ),
     existing: (sender, requestId) =>
       messages().find(
         (item) => same(item.from, sender) && item.requestId === requestId,
@@ -196,7 +202,13 @@ export async function openExchangeMessageStore(
       return matches.length === 1 ? matches[0] : null;
     },
     activity(runtime) {
-      return messages().flatMap((item) => {
+      const list = messages();
+      const deliveredReplies = new Set(
+        list
+          .filter((item) => item.replyTo && item.status === "delivered")
+          .map((item) => item.replyTo),
+      );
+      return list.flatMap((item) => {
         const collaborating = ["accepted", "queued", "unknown"].includes(
           item.status,
         );
@@ -210,10 +222,7 @@ export async function openExchangeMessageStore(
           ...(item.waitingForReply &&
           !["failed", "unconfirmed"].includes(item.status) &&
           item.from?.runtimeId === runtime &&
-          !messages().some(
-            (reply) =>
-              reply.replyTo === item.id && reply.status === "delivered",
-          )
+          !deliveredReplies.has(item.id)
             ? [{ threadId: item.from.threadId, activity: "waitingForPeer" }]
             : []),
         ];

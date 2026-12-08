@@ -36,9 +36,11 @@ export function createDeliveryEngine({
       delivery.phase === "submitting" ||
       delivery.reconcileRequired
     ) {
-      const attempt = ledger
-        .attempts(delivery.id)
-        .find(({ id }) => id === delivery.attemptId);
+      const attempt = ledger.attempt
+        ? ledger.attempt(delivery.attemptId, delivery.id)
+        : ledger
+            .attempts(delivery.id)
+            .find(({ id }) => id === delivery.attemptId);
       const outcome = await adapter.reconcile(envelope, {
         ...(delivery.receipt ?? {}),
         persistentTracking: true,
@@ -81,6 +83,12 @@ export function createDeliveryEngine({
       ledger.transition(delivery.id, "waiting", { reason });
       return;
     }
+    if (!exchange.replyTo && target?.busy) {
+      ledger.transition(delivery.id, "waiting", {
+        reason: target.busyReason || "Target is busy",
+      });
+      return;
+    }
     if (delivery.phase === "waiting")
       delivery = ledger.transition(delivery.id, "pending");
     if (!exchange.contract.policySnapshot && !(await authorize(exchange))) {
@@ -113,26 +121,26 @@ export function createDeliveryEngine({
       });
     }
   }
-  async function pump() {
-    return scan();
+  async function pump(onlyBinding) {
+    return scan(onlyBinding, false);
   }
-  async function scan(onlyBinding) {
+  async function scan(onlyBinding, rescan = false) {
     if (stopped) return;
-    const groups = Map.groupBy(
-      ledger
-        .all("exchange")
-        .filter(
-          (item) =>
-            (onlyBinding === undefined || item.to === onlyBinding) &&
-            !item.executionWorkId &&
-            !terminal.has(ledger.get("delivery", item.deliveryId).phase),
-        ),
-      ({ to }) => to,
-    );
+    const pending = ledger.pendingExchanges
+      ? ledger.pendingExchanges(onlyBinding)
+      : ledger
+          .all("exchange")
+          .filter(
+            (item) =>
+              (onlyBinding === undefined || item.to === onlyBinding) &&
+              !item.executionWorkId &&
+              !terminal.has(ledger.get("delivery", item.deliveryId).phase),
+          );
+    const groups = Map.groupBy(pending, ({ to }) => to);
     for (const [binding, exchanges] of groups) {
       if (active.has(binding)) {
         // External wakes dirty active recipients; a rescan only consumes work.
-        if (onlyBinding === undefined) rescans.add(binding);
+        if (!rescan) rescans.add(binding);
         continue;
       }
       const job = (async () => {
@@ -150,7 +158,7 @@ export function createDeliveryEngine({
           active.delete(binding);
           if (rescans.delete(binding) && !stopped)
             setImmediate(() => {
-              if (!stopped) scan(binding).catch(reportError);
+              if (!stopped) scan(binding, true).catch(reportError);
             });
         });
       active.set(binding, job);

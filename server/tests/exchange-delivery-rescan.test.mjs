@@ -32,10 +32,10 @@ async function fixture(t, adapter) {
   const { ledger } = store;
   const generation = ledger.generation("fixture", "connection");
   let scans = 0;
-  const all = ledger.all;
-  ledger.all = (kind) => {
-    if (kind === "exchange") scans++;
-    return all(kind);
+  const pendingExchanges = ledger.pendingExchanges;
+  ledger.pendingExchanges = (onlyBinding) => {
+    scans++;
+    return pendingExchanges(onlyBinding);
   };
   let sequence = 0;
   function admit(to, { reconcile = true, replyTo } = {}) {

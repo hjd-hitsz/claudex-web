@@ -268,8 +268,8 @@ export function createConversationManager({
     };
   }
 
-  function wake() {
-    if (!closed && store) store.wake().catch(reportError);
+  function wake(recipient) {
+    if (!closed && store) store.wake(recipient).catch(reportError);
   }
 
   function wakeThread(backendId, threadId) {

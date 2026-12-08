@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { runtimeView } from "./runtime-view.mjs";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -17,7 +18,7 @@ export function createExchangeRuntimeStorage(path, initial, options) {
   async function initialize() {
     const ledger = await openExchangeLedger(options.ledgerPath);
     const key = resolve(path);
-    if (!ledger.readDocument(key)) {
+    if (!ledger.readDocument(key, { copy: false })) {
       let bytes;
       try {
         bytes = await readFile(path);
@@ -39,7 +40,7 @@ export function createExchangeRuntimeStorage(path, initial, options) {
       const sourceId = sourceIdentity(options.format, source);
       const legacyMode = bytes ? (await stat(path)).mode & 0o777 : null;
       ledger.atomic(() => {
-        if (ledger.readDocument(key)) return;
+        if (ledger.readDocument(key, { copy: false })) return;
         ledger.writeDocument(key, null, encodeRuntimeDocument(current));
         projectRuntimeDocument(ledger, current, options);
         ledger.cutover(sourceId, "exchange-runtime-document", {
@@ -67,42 +68,40 @@ export function createExchangeRuntimeStorage(path, initial, options) {
         const { ledger, key } = await open();
         return runtimeView(ledger, ledger.readDocument(key).value);
       }),
+    readSnapshot: () =>
+      serialize(async () => {
+        const { ledger, key } = await open();
+        return runtimeView(
+          ledger,
+          ledger.readDocument(key, { copy: false }).value,
+        );
+      }),
     update(change, readCurrent = true, validateBeforeCommit) {
       return serialize(async () => {
         const { ledger, key } = await open();
-        const current = ledger.readDocument(key);
-        current.value = runtimeView(ledger, current.value);
-        const before = options.skipUnchanged && JSON.stringify(current.value);
-        const taskVersions = new Map(
-          Object.values(current.value.tasks ?? {}).map((task) => [
-            task.id,
-            JSON.stringify(task),
-          ]),
-        );
-        const noticeVersions = new Map(
-          Object.values(current.value.notices ?? {}).map((notice) => [
-            notice.id,
-            JSON.stringify(notice),
-          ]),
-        );
-        const next = await change(readCurrent ? current.value : undefined);
-        if (options.skipUnchanged && before === JSON.stringify(next))
+        const saved = ledger.readDocument(key, { copy: false });
+        const baseline = runtimeView(ledger, saved.value);
+        const draft = readCurrent
+          ? runtimeView(ledger, ledger.readDocument(key).value)
+          : undefined;
+        const next = await change(draft);
+        if (options.skipUnchanged && isDeepStrictEqual(baseline, next))
           return next;
+        const previousTasks = baseline.tasks ?? {};
+        const previousNotices = baseline.notices ?? {};
         const changedTasks = new Set(
           Object.values(next.tasks ?? {})
-            .filter(
-              (task) => taskVersions.get(task.id) !== JSON.stringify(task),
-            )
+            .filter((task) => !isDeepStrictEqual(previousTasks[task.id], task))
             .map((task) => task.id),
         );
         for (const notice of Object.values(next.notices ?? {}))
-          if (noticeVersions.get(notice.id) !== JSON.stringify(notice))
+          if (!isDeepStrictEqual(previousNotices[notice.id], notice))
             changedTasks.add(notice.taskId);
         ledger.atomic(() => {
           validateBeforeCommit?.();
           ledger.writeDocument(
             key,
-            current.revision,
+            saved.revision,
             encodeRuntimeDocument(next),
           );
           projectRuntimeDocument(ledger, next, { ...options, changedTasks });

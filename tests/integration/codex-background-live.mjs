@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { taskRequest } from "../../packages/background-terminal/client.mjs";
 import { authenticationFixture } from "../helpers/auth.mjs";
+import { stopExchangeFixture } from "../helpers/exchange-fixture.mjs";
 import { backgroundWorkerClock } from "../helpers/background-worker-clock.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -379,6 +380,7 @@ try {
     child.kill();
     await exited;
   }
+  await stopExchangeFixture(webHome);
   http.closeAllConnections();
   await new Promise((resolve) => http.close(resolve));
   await rm(directory, { recursive: true, force: true });

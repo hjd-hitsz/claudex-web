@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer } from "ws";
 import { authenticationFixture } from "../helpers/auth.mjs";
+import { stopExchangeFixture } from "../helpers/exchange-fixture.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const before = process.env.BROWSER_BEFORE === "1";
@@ -274,6 +275,7 @@ try {
     child.kill();
     await ended;
   }
+  await stopExchangeFixture(directory);
   for (const socket of backend.clients) socket.terminate();
   await new Promise((resolve) => backend.close(resolve));
   await rm(directory, { recursive: true, force: true });

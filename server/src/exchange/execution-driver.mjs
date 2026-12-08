@@ -20,6 +20,7 @@ export function createExecutionDriver({
 }) {
   const dispatching = new Set();
   const reconciling = new Set();
+  const readState = () => (store.readSnapshot ?? store.read)();
 
   async function changeStep(id, stepId, update) {
     const task = await store.change((data) => {
@@ -38,7 +39,7 @@ export function createExecutionDriver({
     try {
       const entry = await executor.resolve(task);
       if (!entry.adapter.ready) return;
-      const readTask = async () => (await store.read()).tasks[task.id];
+      const readTask = async () => (await readState()).tasks[task.id];
       task = await readTask();
       if (task.steps.at(-1).id !== step.id || task.status !== "accepted")
         return;
@@ -203,7 +204,7 @@ export function createExecutionDriver({
           running.delete(key);
           if (
             dispatchTask &&
-            (await store.read()).tasks[task.id]?.steps.at(-1).id !== step.id
+            (await readState()).tasks[task.id]?.steps.at(-1).id !== step.id
           )
             wake();
         })
@@ -212,7 +213,7 @@ export function createExecutionDriver({
   }
 
   async function cancel(parentId, id) {
-    const task = (await store.read()).tasks[id];
+    const task = (await readState()).tasks[id];
     if (!task || task.parentId !== parentId || !executing.has(task.status))
       throw new Error("委派任务不存在或已经结束");
     const step = task.steps.at(-1);

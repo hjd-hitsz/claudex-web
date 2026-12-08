@@ -157,11 +157,21 @@ export function claudeConversationAdapter({
       const delegationTurnId =
         runtime.queries.get(id)?.secretaryRole &&
         runtime.running.get(id)?.turn?.id;
+      const occupied = status(session);
+      const isBusy = Boolean(
+        files.undoing.has(id) ||
+        (occupied && occupied !== "background") ||
+        (await previousProcessAlive(session)),
+      );
       return {
         ...descriptor(session),
         delegationTurnId,
         archived: Boolean(session.archived),
         canAcceptDirectInput: Boolean(managed(session)),
+        ...(isBusy && {
+          busy: true,
+          busyReason: "Claude 会话尚有前序工作。",
+        }),
         ...(session.initialized &&
           !session.nativeProcess && {
             deliveryReason:

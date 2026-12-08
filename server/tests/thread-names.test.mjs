@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { authenticationFixture } from "../../tests/helpers/auth.mjs";
+import { stopExchangeFixture } from "../../tests/helpers/exchange-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -358,6 +359,7 @@ test(
       const exited = once(child, "exit");
       child.kill();
       await exited;
+      await stopExchangeFixture(directory);
       await rm(directory, { recursive: true, force: true });
     });
     const url = await new Promise((resolve) =>

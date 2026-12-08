@@ -38,6 +38,7 @@ export function createExchangeServiceClient({
   let maintenance = { method: "lan/state", params: { ready: false } };
   const files = createFileSearchRoute(() => state);
   let exchangeUpdate = { phase: "updating" };
+  let verifiedExchangeKey;
   let checking;
   let reconcileDirty = false;
   let handoff;
@@ -84,6 +85,7 @@ export function createExchangeServiceClient({
     )
       return;
     const snapshot = await peer.call("snapshot");
+    const previous = exchangeUpdate;
     exchangeUpdate = {
       generation: target.generation,
       phase: "updating",
@@ -131,6 +133,24 @@ export function createExchangeServiceClient({
     if (snapshot.ipcVersion !== 1) throw new Error("Exchange IPC 版本未对齐");
     const enabled = snapshot.state.params.backends.filter((b) => b.enabled);
     const claude = enabled.find((b) => b.id === "claude");
+    const verifiedKey = JSON.stringify({
+      generation: target.generation,
+      integrity: target.integrity,
+      pid: snapshot.pid,
+      backends: enabled.map((b) => ({
+        id: b.id,
+        ready: Boolean(b.ready),
+        connectionStatus: b.connectionStatus ?? null,
+        error: b.error ?? null,
+        pendingUpdate: Boolean(b.runtime?.pendingUpdate),
+        upgrading: Boolean(b.runtime?.upgrading),
+        pid: b.runtime?.pid ?? null,
+      })),
+    });
+    if (previous.phase === "synced" && verifiedExchangeKey === verifiedKey) {
+      exchangeUpdate = previous;
+      return;
+    }
     const business = await peer.call("verify");
     if (business.pendingExecutor || business.pendingBackend) {
       if (backendWait?.generation !== target.generation)
@@ -152,6 +172,7 @@ export function createExchangeServiceClient({
     backendWait = undefined;
     if (enabled.some((b) => !business[b.id]))
       throw new Error("Exchange 必要业务读取未通过");
+    verifiedExchangeKey = verifiedKey;
     exchangeUpdate = {
       ...exchangeUpdate,
       phase: "synced",

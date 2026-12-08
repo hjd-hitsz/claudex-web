@@ -2,6 +2,7 @@ import {
   authenticationFixture,
   httpsFetch,
 } from "../../tests/helpers/auth.mjs";
+import { stopExchangeFixture } from "../../tests/helpers/exchange-fixture.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -235,6 +236,7 @@ test(
         child.kill();
         await exit;
       }
+      await stopExchangeFixture(files);
       for (const socket of upstream.clients) socket.terminate();
       await new Promise((resolve) => upstream.close(resolve));
       await rm(files, { recursive: true, force: true });

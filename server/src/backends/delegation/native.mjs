@@ -194,7 +194,7 @@ export function createNativeDelegation({
       if (!delegationBackends.includes(backendId)) return { items: [] };
       const source = backendEntry(backendId)?.backend;
       if (!source) return { items: [] };
-      const { tasks } = await store.read();
+      const { tasks } = await (store.readSnapshot ?? store.read)();
       return {
         items: Object.values(tasks)
           .filter(

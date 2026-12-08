@@ -78,6 +78,9 @@ export async function openExchangeLedger(path) {
     CREATE TABLE IF NOT EXISTS cutovers (obligation TEXT PRIMARY KEY, owner TEXT NOT NULL, record TEXT NOT NULL) STRICT;
     CREATE TABLE IF NOT EXISTS runtime_documents (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, record TEXT NOT NULL) STRICT;
     CREATE INDEX IF NOT EXISTS exchange_native_task ON entities(json_extract(record,'$.envelope.nativeTaskId')) WHERE kind='exchange';
+    CREATE INDEX IF NOT EXISTS attempts_delivery ON attempts(delivery);
+    CREATE INDEX IF NOT EXISTS evidence_delivery ON evidence(delivery);
+    CREATE INDEX IF NOT EXISTS delivery_active ON entities(id) WHERE kind='delivery' AND json_extract(record,'$.phase') NOT IN ('delivered','failed','closed_unresolved');
   `);
   const get = (kind, id) => {
     const row = db
@@ -150,6 +153,13 @@ export async function openExchangeLedger(path) {
       phase,
       revision: current.revision + 1,
     };
+    if (
+      !terminal.has(phase) &&
+      current.phase === phase &&
+      JSON.stringify({ ...next, revision: current.revision }) ===
+        JSON.stringify(current)
+    )
+      return current;
     if (terminal.has(phase))
       next.closed = {
         at: new Date().toISOString(),
@@ -189,8 +199,9 @@ export async function openExchangeLedger(path) {
     return id;
   }
   const admit = createAdmission({ db, get, put, bind, transaction });
+  const documents = documentOperations(db, transaction);
   return {
-    ...documentOperations(db, transaction),
+    ...documents,
     openCase: (...args) => transaction(() => cases.open(...args)),
     observeCase: (...args) => transaction(() => cases.observe(...args)),
     closeCase: (...args) => transaction(() => cases.close(...args)),
@@ -198,6 +209,32 @@ export async function openExchangeLedger(path) {
     get,
     all,
     nativeExchanges,
+    pendingExchanges(onlyBinding) {
+      const deliveries = db
+        .prepare(
+          "SELECT record FROM entities WHERE kind='delivery' AND json_extract(record,'$.phase') NOT IN ('delivered','failed','closed_unresolved') ORDER BY rowid",
+        )
+        .all();
+      const result = [];
+      for (const { record } of deliveries) {
+        const delivery = JSON.parse(record);
+        const exchange = get("exchange", delivery.exchangeId);
+        if (
+          exchange &&
+          !exchange.executionWorkId &&
+          (onlyBinding === undefined || exchange.to === onlyBinding)
+        )
+          result.push(exchange);
+      }
+      return result;
+    },
+    attempt(id, deliveryId) {
+      if (!id) return null;
+      const row = db
+        .prepare("SELECT record FROM attempts WHERE id=? AND delivery=?")
+        .get(id, deliveryId);
+      return row ? JSON.parse(row.record) : null;
+    },
     admit,
     registerRuntime(backend) {
       const id = runtimeIdentity(backend);
@@ -343,6 +380,19 @@ export async function openExchangeLedger(path) {
           JSON.parse(known.record).generationId !== attempt.generationId
         )
           throw new Error("Receipt attempt identity mismatch");
+        const nextReconcileRequired =
+          phase === "waiting" && !receipt?.safeToRetry;
+        if (
+          !terminal.has(delivery.phase) &&
+          delivery.attemptId === attempt.id &&
+          delivery.phase === phase &&
+          (phase === "reconcile_pending" ||
+            (phase === "waiting" &&
+              Boolean(delivery.reconcileRequired) === nextReconcileRequired)) &&
+          JSON.stringify(delivery.receipt ?? null) ===
+            JSON.stringify(receipt ?? null)
+        )
+          return delivery;
         append(id, {
           attemptId: attempt.id,
           generationId: attempt.generationId,
@@ -418,6 +468,9 @@ export async function openExchangeLedger(path) {
             (view !== "subagents" || task.delegated || task.nativeParent)),
       );
     },
-    close: () => db.close(),
+    close() {
+      documents.clearDocumentSnapshots();
+      db.close();
+    },
   };
 }

@@ -13,6 +13,7 @@ import {
   fixtureTotpCode,
   resetFixtureTotpReplay,
 } from "../helpers/auth.mjs";
+import { stopExchangeFixture } from "../helpers/exchange-fixture.mjs";
 
 assert(process.env.CHROME_PATH, "通过 CHROME_PATH 指定 Chromium");
 assert(
@@ -762,6 +763,7 @@ try {
 } finally {
   await browser?.close();
   await stop();
+  await stopExchangeFixture(directory);
   for (const socket of backend.clients) socket.terminate();
   await new Promise((resolve) => backend.close(resolve));
   await rm(directory, { recursive: true, force: true });

@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { digest } from "../../updates/identity.mjs";
+import { digest, sha256File } from "../../updates/identity.mjs";
 import { writePrivateFile } from "../../private-file.mjs";
 
 const pathFor = (backend) => join(backend.stateDir, "native-metadata.json");
@@ -11,9 +10,7 @@ export async function nativeBinaryIdentity(executable) {
   const path = await realpath(executable);
   return {
     path,
-    hash: createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex"),
+    hash: await sha256File(path),
   };
 }
 
