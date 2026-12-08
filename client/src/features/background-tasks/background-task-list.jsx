@@ -67,13 +67,14 @@ function GroupHeading({ group, duplicate }) {
 }
 
 function TerminalRows({ tasks, stopping, stop, onSelect }) {
-  if (!tasks.length) return null;
+  const activeTasks = tasks.filter((task) => backgroundTaskActive(task.status));
+  if (!activeTasks.length) return null;
   const names = new Map();
-  for (const task of tasks)
+  for (const task of activeTasks)
     names.set(task.title, (names.get(task.title) ?? 0) + 1);
   return (
     <ul>
-      {tasks.map((task) => {
+      {activeTasks.map((task) => {
         const duplicate = names.get(task.title) > 1;
         const identifier = duplicate ? task.id.slice(-8) : null;
         const sameTitle = duplicate ? `（${identifier}）` : "";
@@ -131,6 +132,13 @@ function TerminalRows({ tasks, stopping, stop, onSelect }) {
   );
 }
 
+function groupHasActiveTasks(group) {
+  return (
+    group.tasks.some((task) => backgroundTaskActive(task.status)) ||
+    [...(group.agents?.values() ?? [])].some(groupHasActiveTasks)
+  );
+}
+
 export function BackgroundTaskList({
   tasks,
   groups,
@@ -138,10 +146,12 @@ export function BackgroundTaskList({
   refresh,
   terminalActions,
 }) {
-  if (!tasks.length && !error) return null;
+  const activeTasks = tasks.filter((task) => backgroundTaskActive(task.status));
+  const activeGroups = groups.filter(groupHasActiveTasks);
+  if (!activeTasks.length && !error) return null;
   const names = new Map();
   const groupName = ({ kind, title }) => JSON.stringify([kind, title]);
-  for (const group of groups) {
+  for (const group of activeGroups) {
     const name = groupName(group);
     names.set(name, (names.get(name) ?? 0) + 1);
   }
@@ -161,9 +171,9 @@ export function BackgroundTaskList({
           </button>
         )}
       </div>
-      {groups.length > 0 && (
+      {activeGroups.length > 0 && (
         <div className="background-task-groups">
-          {groups.map((group) => (
+          {activeGroups.map((group) => (
             <BackgroundTaskGroup
               key={group.key}
               group={group}
@@ -183,7 +193,9 @@ export function BackgroundTaskList({
 }
 
 function BackgroundTaskGroup({ group, duplicate, terminalActions }) {
-  const children = [...(group.agents?.values() ?? [])];
+  const children = [...(group.agents?.values() ?? [])].filter(
+    groupHasActiveTasks,
+  );
   const names = new Map();
   for (const { title } of children)
     names.set(title, (names.get(title) ?? 0) + 1);

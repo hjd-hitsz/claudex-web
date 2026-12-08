@@ -31,6 +31,7 @@ import { openSubAgent, set, useStore } from "../../store.js";
 import { contextAgentRows, subAgents } from "../../domain/sub-agents.js";
 import { ChangesPanel } from "./changes-panel.jsx";
 import { IconButton } from "../../ui/primitives.jsx";
+import { backgroundTaskActive } from "../../../../shared/background-task-state.mjs";
 
 const FilePanel = lazy(() =>
   import("./file-panel.jsx").then((module) => ({ default: module.FilePanel })),
@@ -39,7 +40,10 @@ const FilePanel = lazy(() =>
 export function ContextCard() {
   const s = useStore();
   const backgroundTasks = useContext(BackgroundTasks);
-  const groups = backgroundTaskGroups(backgroundTasks.tasks, s.current?.id);
+  const activeTasks = backgroundTasks.tasks.filter((task) =>
+    backgroundTaskActive(task.status),
+  );
+  const groups = backgroundTaskGroups(activeTasks, s.current?.id);
   const agents = contextAgentRows(s.items);
   const terminalActions = {
     stopping: backgroundTasks.stopping,
@@ -78,13 +82,14 @@ export function ContextCard() {
       {s.current && (
         <BackgroundTaskList
           {...backgroundTasks}
+          tasks={activeTasks}
           groups={groups}
           terminalActions={terminalActions}
         />
       )}
       <ContextAgentList
         rows={agents}
-        hasRunningTerminals={backgroundTasks.tasks.length > 0}
+        hasRunningTerminals={activeTasks.length > 0}
         onOpen={openSubAgent}
       />
     </section>

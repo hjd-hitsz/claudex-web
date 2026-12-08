@@ -61,7 +61,8 @@ try {
       if(backend==="codex") items.push({id:"result",type:"functionCallOutput",name:"background_completed",turnId:"legacy-turn",output:JSON.stringify({results:[{job_id:task.id,title,status:"succeeded",duration_ms:5000,exit_code:0,output_tail:"BUILD_OK"}]})});
       items.push({id:"answer",type:"agentMessage",phase:"final_answer",turnId:"legacy-turn",text:"构建已完成，输出已核对。"});
     }
-    const data={nativeDelegation:true,colorMode:"system",turnStartedAt:Date.now()/1000-5,turnCompletedAt:Date.now()/1000,codexItems:items,backendSettings:Object.fromEntries(["codex","claude","agy"].map(b=>[b,{enabled:b===backend,ready:true}])),backgroundSnapshots:{[id]:{tasks:state==="running"?[task]:[],completed:state==="completed"?[task]:[]}},backgroundOutputs:{[task.id]:{...task,output:state==="completed"?"BUILD_BEGIN\\nBUILD_OK":"BUILD_BEGIN\\ncompiling…"}}};
+    const leakCompleted = new URLSearchParams(location.search).get("leakCompleted") === "1";
+    const data={nativeDelegation:true,colorMode:"system",turnStartedAt:Date.now()/1000-5,turnCompletedAt:Date.now()/1000,codexItems:items,backendSettings:Object.fromEntries(["codex","claude","agy"].map(b=>[b,{enabled:b===backend,ready:true}])),backgroundSnapshots:{[id]:{tasks:state==="running"?[task]:leakCompleted?[{...task,status:"completed",completedAt:Date.now()}]:[],completed:state==="completed"?[task]:[]}},backgroundOutputs:{[task.id]:{...task,output:state==="completed"?"BUILD_BEGIN\\nBUILD_OK":"BUILD_BEGIN\\ncompiling…"}}};
     const fixture=${JSON.stringify(backendFixture.toString())};
     const source=fixture.replaceAll('"legacy"',JSON.stringify(id)).replaceAll('legacy:',JSON.stringify(id)+':');
     (0,eval)("("+source+")")(data);
@@ -245,6 +246,25 @@ try {
       "future",
       "legacy",
     ];
+    await page.goto(origin + "/?backend=codex&state=completed&leakCompleted=1");
+    await page.locator(".context-tools").waitFor();
+    if (await button("展开对话详情").isVisible())
+      await button("展开对话详情").click();
+    await page.getByRole("navigation", { name: "工作区工具" }).waitFor();
+    await page.waitForFunction(() =>
+      window.fixtureRequests.some(
+        (r) => r.method === "thread/backgroundTasks/list",
+      ),
+    );
+    assert.equal(
+      await page.getByRole("region", { name: "后台终端", exact: true }).count(),
+      0,
+      "终态任务不得显示在右边栏后台终端",
+    );
+    await page.screenshot({
+      path: join(output, "leak-completed-filtered.png"),
+      animations: "disabled",
+    });
   }
   await settings.close();
   assert.deepEqual(errors, []);

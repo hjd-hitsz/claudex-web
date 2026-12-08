@@ -63,6 +63,7 @@ export function createBackgroundTasks({ storage, save, emit }) {
               ...task,
               status: "unknown",
               reason: "awaiting_native_terminal",
+              awaitingTerminalAt: task.awaitingTerminalAt ?? Date.now(),
             };
         for (const task of message.tasks) {
           const previous = tasks[task.task_id];

@@ -156,6 +156,26 @@ export function createNativeWatches(
               await finish(entry, itemKey, job, item);
           }
         }
+        if (entry.items.size) {
+          try {
+            const live = new Set();
+            let cursor;
+            do {
+              const page = await connection.call(
+                "thread/backgroundTerminals/list",
+                { threadId, cursor },
+              );
+              for (const terminal of page.data ?? [])
+                live.add(terminal.processId);
+              cursor = page.nextCursor;
+            } while (cursor);
+            for (const [itemKey, job] of entry.items)
+              if (!live.has(job.native.processId))
+                await finish(entry, itemKey, job, { status: "interrupted" });
+          } catch (error) {
+            if (![-32601, -32600].includes(error?.code)) throw error;
+          }
+        }
         return {};
       });
     },

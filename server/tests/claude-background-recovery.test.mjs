@@ -299,3 +299,69 @@ test("取消与晚到终态并发时，失去控制连接仍保留原生终态",
     "completed",
   );
 });
+
+test("Claude 从活跃快照移除的任务在等待超时或所属连接结束后退出概览", async () => {
+  const { owner } = await captureNativeProcesses(process.pid);
+  const f = fixture({}, { nativeProcess: owner });
+  const tasks = f.controller();
+  const processOwner = { query: {} };
+  await tasks.event(
+    "thread",
+    {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [task("first")],
+    },
+    processOwner,
+  );
+  await tasks.event(
+    "thread",
+    { type: "system", subtype: "background_tasks_changed", tasks: [] },
+    processOwner,
+  );
+  let listed = await invoke(tasks, "list");
+  assert.equal(listed.tasks.length, 1);
+  assert.equal(listed.tasks[0].status, "unknown");
+
+  await f.storage.update((data) => ({
+    ...data,
+    sessions: {
+      ...data.sessions,
+      thread: {
+        ...data.sessions.thread,
+        backgroundTasks: {
+          ...data.sessions.thread.backgroundTasks,
+          first: {
+            ...data.sessions.thread.backgroundTasks.first,
+            awaitingTerminalAt: Date.now() - 20_000,
+          },
+        },
+      },
+    },
+  }));
+  listed = await invoke(tasks, "list");
+  assert.equal(listed.tasks.length, 0);
+  assert.equal(listed.completed[0].status, "cancelled");
+
+  const ended = fixture({}, { nativeProcess: owner });
+  const endedTasks = ended.controller();
+  const ephemeral = { query: {}, ended: false };
+  await endedTasks.event(
+    "thread",
+    {
+      type: "system",
+      subtype: "background_tasks_changed",
+      tasks: [task("second")],
+    },
+    ephemeral,
+  );
+  await endedTasks.event(
+    "thread",
+    { type: "system", subtype: "background_tasks_changed", tasks: [] },
+    ephemeral,
+  );
+  ephemeral.ended = true;
+  const afterEnd = await invoke(endedTasks, "list");
+  assert.equal(afterEnd.tasks.length, 0);
+  assert.equal(afterEnd.completed[0].status, "cancelled");
+});

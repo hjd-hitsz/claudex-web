@@ -1,16 +1,34 @@
 import { nativeProcessesAlive } from "./process-ownership.mjs";
 import { backgroundTaskActive } from "../../../../shared/background-task-state.mjs";
 
+const awaitingTerminalTimeoutMs = 15000;
+
 // Process identities prove liveness by PID, boot ID and start time. An absent
 // recorded tree establishes interruption, without asserting a successful exit.
-export function reconcileBackgroundTask(task, alive, controlled) {
+export function reconcileBackgroundTask(
+  task,
+  alive,
+  controlled,
+  now = Date.now(),
+) {
   if (!backgroundTaskActive(task.status)) return task;
+  if (
+    task.reason === "awaiting_native_terminal" &&
+    (!controlled ||
+      (typeof task.awaitingTerminalAt === "number" &&
+        now - task.awaitingTerminalAt >= awaitingTerminalTimeoutMs))
+  )
+    return {
+      ...task,
+      status: "stopped",
+      completedAt: now,
+    };
   if (alive === false)
     return {
       ...task,
       status: "interrupted",
       reason: "native_process_exit",
-      completedAt: Date.now(),
+      completedAt: now,
     };
   if (!controlled && task.status !== "unknown")
     return {

@@ -107,11 +107,17 @@ function backgroundTaskViews(
     checkDelivery,
   });
   async function listRunning(threadId: string, jobs: Job[]) {
-    const running = jobs.filter((job) => job.status === "running");
+    const nativeItems = await native.list(threadId);
+    const liveNative = new Set(nativeItems.map((item) => item.processId));
+    const running = jobs.filter(
+      (job) =>
+        job.status === "running" &&
+        (!job.native || liveNative.has(job.native.processId)),
+    );
     const watched = new Set(running.map((job) => job.native?.processId));
     return [
       ...running.map(summary),
-      ...(await native.list(threadId))
+      ...nativeItems
         .filter((item) => !watched.has(item.processId))
         .map((item) => ({
           id: nativeTaskPrefix + item.itemId,
