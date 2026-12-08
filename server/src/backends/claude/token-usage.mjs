@@ -46,9 +46,9 @@ function breakdown(counts) {
   return {
     ...(input != null && { inputTokens: input }),
     ...(output != null && { outputTokens: output }),
-    ...((read != null || write != null) && {
-      cachedInputTokens: (read ?? 0) + (write ?? 0),
-    }),
+    // 缓存创建是本轮写入的缓存，命中是读取已有缓存，合并会掩盖首轮构成。
+    ...(read != null && { cachedInputTokens: read }),
+    ...(write != null && { cacheWriteInputTokens: write }),
     ...(Object.keys(counts).length > 0 && {
       totalTokens: Object.values(counts).reduce((sum, count) => sum + count, 0),
     }),

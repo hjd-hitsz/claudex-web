@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   createTokenUsage,
   configuredTokenUsage,
+  historicalClaudeUsage,
 } from "../src/backends/claude/token-usage.mjs";
 import { providerRuntimeEnvironment } from "../src/backends/claude/provider-environment.mjs";
 import { historyTurns } from "../src/backends/claude/messages.mjs";
@@ -219,6 +220,7 @@ test("合并原生流事件的累计计数，并按本轮收到的结果累计�
     inputTokens: 1184,
     outputTokens: 146,
     cachedInputTokens: 1024,
+    cacheWriteInputTokens: 0,
     totalTokens: 2354,
   });
   await send({ type: "result", usage: first });
@@ -226,11 +228,42 @@ test("合并原生流事件的累计计数，并按本轮收到的结果累计�
     inputTokens: 2249,
     outputTokens: 204,
     cachedInputTokens: 1024,
+    cacheWriteInputTokens: 0,
     totalTokens: 3477,
   });
   const next = { id: "next" };
   await usage({ type: "result", usage: first }, process, next);
   assert.equal(next.tokenUsage.round.totalTokens, 1123);
+});
+
+test("首轮缓存创建与命中分列，不合并为缓存输入", () => {
+  const { round } = historicalClaudeUsage(
+    new Map([
+      [
+        "first",
+        {
+          input_tokens: 1,
+          output_tokens: 73,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 25456,
+        },
+      ],
+      [
+        "second",
+        {
+          input_tokens: 1,
+          output_tokens: 52,
+          cache_read_input_tokens: 25529,
+          cache_creation_input_tokens: 331,
+        },
+      ],
+    ]),
+  );
+  assert.equal(round.inputTokens, 2);
+  assert.equal(round.cacheWriteInputTokens, 25787);
+  assert.equal(round.cachedInputTokens, 25529);
+  assert.equal(round.outputTokens, 125);
+  assert.equal(round.totalTokens, 51443);
 });
 
 test("原生历史按主会话模型消息 ID 去重并保留各轮已记录的字段", () => {

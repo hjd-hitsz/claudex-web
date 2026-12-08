@@ -109,6 +109,8 @@ CLAUDE_EXECUTABLE=/absolute/path/to/claude npm run test:backends
 
 构建后运行 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROME_PATH=/path/to/chromium node tests/browser/claude-compaction.mjs`。脚本通过真实 Claude CLI 和隔离 Messages 服务提交 `/compact`，再通过模拟用量触发原生自动整理，核对整理状态、连续流式回答、刷新后的时间顺序及真实子代理详情，证据保存在 `.cache/claude-compaction`。SDK 历史回归另用含手动、自动整理标记的临时原生记录核对跨边界的工具结果与分页。
 
+构建后运行 `PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROME_PATH=/path/to/chromium node tests/browser/claude-token-usage.mjs`。脚本以真实 Claude SDK 配合隔离 Messages 服务提交三轮固定用量，核对 Token 明细中缓存创建与缓存命中分列、无写入时隐藏缓存创建，以及轮次选择器切换各轮明细，证据保存在 `.cache/claude-token-usage`。
+
 Codex 的真实模型回归显式指定已配置模型和认证的目录，脚本只复制配置及认证到独立的临时 `CODEX_HOME`，项目和对话记录在临时目录中创建：
 
 ```bash

@@ -107,7 +107,8 @@ export async function messagesServer(
     send({
       type: "message_delta",
       delta: { stop_reason: stop, stop_sequence: null },
-      usage: { output_tokens: 20 },
+      // 真实 API 的 delta usage 携带该消息的累计输出，与 assistant 消息一致。
+      usage: { output_tokens: message.usage.output_tokens },
     });
     send({ type: "message_stop" });
     response.end();

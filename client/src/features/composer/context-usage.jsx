@@ -6,11 +6,18 @@ import { UsageRoundPicker } from "./usage-round-picker.jsx";
 
 const tokenFields = [
   ["输入", "inputTokens"],
-  ["缓存输入", "cachedInputTokens"],
+  ["缓存创建", "cacheWriteInputTokens"],
+  ["缓存命中", "cachedInputTokens"],
   ["输出", "outputTokens"],
   ["推理输出", "reasoningOutputTokens"],
   ["本轮总量", "totalTokens"],
 ];
+
+// 零值不占用明细行：推理输出是输出的组成，缓存创建无写入时不显示。
+const zeroHiddenFields = new Set([
+  "reasoningOutputTokens",
+  "cacheWriteInputTokens",
+]);
 
 function turnDate(turn) {
   const time = turn?.startedAt ?? turn?.completedAt;
@@ -85,7 +92,7 @@ export function ContextUsage({
     : selectedTurn?.tokenUsage;
   const rows = tokenFields.filter(([, key]) => {
     const count = view?.round?.[key];
-    return count != null && (key !== "reasoningOutputTokens" || count > 0);
+    return count != null && (count > 0 || !zeroHiddenFields.has(key));
   });
   const used = (token ?? history[0]?.tokenUsage)?.last?.totalTokens;
   const capacity = (token ?? history[0]?.tokenUsage)?.modelContextWindow;

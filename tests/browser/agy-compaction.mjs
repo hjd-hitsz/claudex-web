@@ -283,7 +283,8 @@ try {
   const expectRows = (round) => {
     const labels = {
       inputTokens: "输入",
-      cachedInputTokens: "缓存输入",
+      cacheWriteInputTokens: "缓存创建",
+      cachedInputTokens: "缓存命中",
       outputTokens: "输出",
       reasoningOutputTokens: "推理输出",
       totalTokens: "本轮总量",
