@@ -1,4 +1,5 @@
 import { findAgyToolResults } from "./tmp_function/history-tool-results.mjs";
+import { nativeStepStatus } from "./native-turn-binding.mjs";
 export async function nativeTaskFacts(session, snapshot) {
   const tasks = { ...session.nativeTasks };
   const results = findAgyToolResults(
@@ -37,22 +38,18 @@ export async function nativeTaskFacts(session, snapshot) {
     for (const [oldId, task] of Object.entries(tasks))
       if (oldId !== id && task.nativeToolCallId === step.callId)
         delete tasks[oldId];
-    let status =
-      step.status === 3
-        ? "completed"
-        : step.status === 4
-          ? "failed"
-          : "running";
+    let status = nativeStepStatus(step.status);
     if (kind === "subagent") {
       const idleNotice = snapshot.steps.find(
         (s) =>
           s.type === 101 && s.message.includes(`Subagent ${id} has gone idle`),
       );
-      status = idleNotice
-        ? "completed"
-        : previous?.status === "completed"
-          ? "completed"
-          : "unknown";
+      if (idleNotice) status = "completed";
+      else if (["failed", "cancelled"].includes(status)) {
+        // The invoke_subagent call itself failed or was cancelled.
+      } else if (previous?.status === "completed") status = "completed";
+      else if (snapshot.idle && snapshot.fullyIdle) status = "completed";
+      else status = "unknown";
     }
     if (
       (previous?.nativeTaskId || previous?.nativeSubagentId) &&
@@ -90,7 +87,7 @@ export async function nativeTaskFacts(session, snapshot) {
       title: step.arguments?.toolSummary || step.arguments?.Role || step.tool,
       logPath: child?.logAbsoluteUri || step.logPath,
       startedAt: step.startedAt,
-      ...(["completed", "failed"].includes(status) && {
+      ...(["completed", "failed", "cancelled"].includes(status) && {
         completedAt:
           previous?.completedAt ||
           (kind === "subagent"
@@ -98,7 +95,7 @@ export async function nativeTaskFacts(session, snapshot) {
                 (s) =>
                   s.type === 101 &&
                   s.message.includes(`Subagent ${id} has gone idle`),
-              )?.startedAt
+              )?.startedAt || step.completedAt
             : step.completedAt),
       }),
     };

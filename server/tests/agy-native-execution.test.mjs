@@ -726,3 +726,140 @@ test("syncing 无ACP entry的目标自动轮次按输入凭据补绑并结算", 
     "DETACHED_RECOVERY: syncing/inProgress -> ready/completed; exact input receipt and trajectory",
   );
 });
+
+test("已取消步骤的 automatic 轮次与迟到增量均正确结算，不再卡在同步状态", async (t) => {
+  const f = await fixture(t);
+  const cancelledTool = {
+    index: 4,
+    type: 132,
+    status: 6,
+    runId: boundary.runId,
+    trajectoryId: boundary.trajectoryId,
+    callId: "call-cancelled",
+    tool: "run_command",
+    taskId: "native/task-4",
+    arguments: { CommandLine: "find /", toolSummary: "已取消命令" },
+    startedAt: 11,
+    completedAt: 13,
+  };
+  f.set({
+    status: "ready",
+    idle: true,
+    fullyIdle: true,
+    steps: [boundary, cancelledTool],
+  });
+  await f.native.sync(f.entry);
+  let saved = await f.read();
+  assert.equal(saved.turns[1].status, "interrupted");
+  assert.equal(saved.turns[1].items[0].status, "failed");
+  assert.equal(saved.nativeTasks["native/task-4"].status, "cancelled");
+  assert.equal(saved.nativeExecution.status, "ready");
+  assert.equal(await f.native.canRelease(f.entry), true);
+
+  // Earlier cancelled background command followed by completed final response
+  const nextBoundary = {
+    ...boundary,
+    index: 5,
+    runId: "automatic-run-2",
+  };
+  const nextCancelled = {
+    ...cancelledTool,
+    index: 6,
+    runId: nextBoundary.runId,
+    callId: "call-cancelled-2",
+    taskId: "native/task-6",
+  };
+  const nextAnswer = {
+    ...answer,
+    index: 7,
+    runId: nextBoundary.runId,
+    completedAt: 16,
+  };
+  f.set({
+    status: "ready",
+    idle: true,
+    fullyIdle: true,
+    steps: [boundary, cancelledTool, nextBoundary, nextCancelled, nextAnswer],
+  });
+  f.native.late(f.entry, {
+    sessionUpdate: "tool_call_update",
+    toolCallId: nextCancelled.callId,
+    status: "failed",
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await f.native.sync(f.entry);
+  saved = await f.read();
+  assert.equal(saved.turns[2].status, "completed");
+  assert.equal(saved.turns[2].items[0].status, "failed");
+  assert.equal(saved.nativeTasks["native/task-6"].status, "cancelled");
+  assert.equal(saved.nativeExecution.status, "ready");
+  assert.equal(saved.nativeExecution.pendingUpdates, undefined);
+  assert.equal(await f.native.canRelease(f.entry), true);
+});
+
+test("无活跃提示轮次时 interrupt 触发 ACP session/cancel 或离线状态刷新", async (t) => {
+  const { createAcpSessions } =
+    await import("../src/backends/agy/acp-session.mjs");
+  const root = await mkdtemp(join(tmpdir(), "agy-interrupt-"));
+  const store = createAgyStore(root);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await store.change((d) => {
+    d.sessions.web = {
+      id: "web",
+      nativeId: "native",
+      cwd: root,
+      turns: [],
+      nativeExecution: { status: "syncing", cursor: -1 },
+    };
+  });
+  const calls = [];
+  let client;
+  const sessions = createAcpSessions({
+    store,
+    getBackend: () => ({ stateDir: root, proxy: null }),
+    socket: join(root, "worker.sock"),
+    execution: { prepareMcp: async () => {} },
+    emit() {},
+    createClient() {
+      client = {
+        pid: 99999,
+        closed: false,
+        exited: new Promise(() => {}),
+        close() {
+          this.closed = true;
+        },
+        async call(method, params) {
+          calls.push({ method, params });
+          if (method === "initialize")
+            return {
+              protocolVersion: 1,
+              agentCapabilities: { sessionCapabilities: { resume: {} } },
+            };
+          if (method === "session/resume") return {};
+          return {};
+        },
+      };
+      return client;
+    },
+  });
+  t.after(() => sessions.close());
+
+  await sessions.open({ id: "web", nativeId: "native", cwd: root });
+  sessions.interrupt("web");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(
+    calls.filter((c) => c.method === "session/cancel"),
+    [{ method: "session/cancel", params: { sessionId: "native" } }],
+  );
+
+  // Detached session without open ACP entry: interrupt refreshes native state.
+  sessions.discard("web");
+  let refreshed = false;
+  const originalRefresh = sessions.native.refresh;
+  sessions.native.refresh = async (id) => {
+    refreshed = id === "web";
+    return originalRefresh(id);
+  };
+  sessions.interrupt("web");
+  assert.equal(refreshed, true);
+});

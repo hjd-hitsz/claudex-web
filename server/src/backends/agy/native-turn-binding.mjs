@@ -93,13 +93,20 @@ export function bindNativeTurns(session, snapshot) {
   return changed;
 }
 
+export function nativeStepStatus(status) {
+  if (status === 3) return "completed";
+  if (status === 4 || status === 7) return "failed";
+  if (status === 5 || status === 6) return "cancelled";
+  return status > 2 ? "completed" : "running";
+}
+
 export function nativeRunTerminal(snapshot, rows, suspended = false) {
   const last = rows.at(-1);
   if (suspended) return "interrupted";
   if (
     !snapshot.idle ||
     !rows.length ||
-    !rows.every((s) => [3, 4].includes(s.status))
+    !rows.every((s) => nativeStepStatus(s.status) !== "running")
   )
     return "inProgress";
   if (
@@ -109,5 +116,8 @@ export function nativeRunTerminal(snapshot, rows, suspended = false) {
     !last.hasCalls
   )
     return "completed";
-  return rows.some((s) => s.status === 4) ? "failed" : "inProgress";
+  const statuses = rows.map((s) => nativeStepStatus(s.status));
+  if (statuses.includes("failed")) return "failed";
+  if (statuses.includes("cancelled")) return "interrupted";
+  return "inProgress";
 }

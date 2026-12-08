@@ -410,7 +410,25 @@ export function createAcpSessions({
       active.has(id) || pending.has(id) || rewriting.has(id) || native.busy(id),
     interrupt(id) {
       pending.delete(id);
-      cancelActive(id);
+      if (active.has(id)) {
+        cancelActive(id);
+        return;
+      }
+      const entry = entries.get(id);
+      if (entry) {
+        Promise.resolve(entry.open)
+          .then(() =>
+            entry.nativeId && !entry.client.closed
+              ? entry.client.call("session/cancel", {
+                  sessionId: entry.nativeId,
+                })
+              : undefined,
+          )
+          .catch(() => {})
+          .finally(() => native.sync(entry));
+        return;
+      }
+      native.refresh(id).catch(() => {});
     },
     cancelGoal(id) {
       const entry = entries.get(id);

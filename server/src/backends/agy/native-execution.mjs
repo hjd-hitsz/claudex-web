@@ -10,7 +10,17 @@ import {
   bindNativeTurns,
   nativeInputReceipt,
   nativeRunTerminal,
+  nativeStepStatus,
 } from "./native-turn-binding.mjs";
+
+const toolCallStatus = (status) => {
+  const resolved = nativeStepStatus(status);
+  return resolved === "running"
+    ? "inProgress"
+    : resolved === "completed"
+      ? "completed"
+      : "failed";
+};
 
 const running = new Set(["starting", "running", "unknown"]);
 const notifyFor = (emit, threadId) => (method, params) =>
@@ -124,12 +134,13 @@ export function createNativeExecution({
           t.items.some((i) => i.id === step.callId),
         );
         const item = owner?.items.find((i) => i.id === step.callId);
+        const settled = toolCallStatus(step.status);
         if (
           item &&
-          [3, 4].includes(step.status) &&
+          settled !== "inProgress" &&
           ["inProgress", "pending", "running"].includes(item.status)
         ) {
-          item.status = step.status === 4 ? "failed" : "completed";
+          item.status = settled;
           updates.push({ turnId: owner.id, item });
         }
       }
@@ -198,12 +209,7 @@ export function createNativeExecution({
                     server: "agy",
                     tool: s.tool,
                     arguments: s.arguments,
-                    status:
-                      s.status === 3
-                        ? "completed"
-                        : s.status === 4
-                          ? "failed"
-                          : "inProgress",
+                    status: toolCallStatus(s.status),
                   },
                 ]
               : [],
